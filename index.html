@@ -116,6 +116,17 @@
       font-weight: 700;
       box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
     }
+
+    @keyframes winnerPulse {
+      0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.55); }
+      50% { transform: scale(1.02); box-shadow: 0 0 35px 8px rgba(251, 191, 36, 0.28); }
+    }
+
+    .winner-celebration-box {
+      animation: winnerPulse 2.2s infinite ease-in-out;
+      background: linear-gradient(135deg, rgba(245, 158, 11, 0.24), rgba(16, 185, 129, 0.18), rgba(139, 92, 246, 0.2));
+      border: 2px solid rgba(251, 191, 36, 0.85);
+    }
   </style>
 </head>
 <body class="theme-purple">
@@ -346,8 +357,8 @@
         <!-- JSON Import Bar -->
         <div class="p-4 rounded-2xl bg-indigo-950/50 border border-indigo-400/30 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div class="font-extrabold text-amber-300 text-sm">استيراد أسئلة جاهزة من ملف JSON</div>
-            <div class="text-xs text-slate-300">يرفع ويستخرج وينسّق الأسئلة تلقائياً داخل المسابقة (مع دعم الصور والآيات والوقت).</div>
+            <div class="font-extrabold text-amber-300 text-sm">استيراد بنك أسئلة من ملف JSON</div>
+            <div class="text-xs text-slate-300">يستخرج الأسئلة وجميع اختياراتها والإجابة الصحيحة بدقة، ويتيح تعديل أي سؤال أو اختيار لاحقاً.</div>
           </div>
           <div class="flex flex-wrap gap-2">
             <label class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs cursor-pointer">
@@ -361,7 +372,7 @@
         </div>
 
         <!-- Manual Question Form -->
-        <div class="p-4 rounded-2xl bg-black/30 border border-white/10 space-y-4">
+        <div id="questionEditorBox" class="p-4 rounded-2xl bg-black/30 border border-white/10 space-y-4">
           <div class="flex items-center justify-between">
             <h3 id="qFormHeading" class="font-extrabold text-base text-amber-300">إضافة سؤال جديد يدوياً</h3>
             <button type="button" onclick="clearQuestionForm()" class="text-xs text-slate-300 hover:text-white underline">تفريغ الحقول</button>
@@ -678,8 +689,10 @@
         roomPin: customPin || generateRoomPin(),
         createdAt: new Date().toLocaleString("ar-EG"),
         stage: "lobby", // lobby | question | reveal | leaderboard | podium
+        ended: false,
         paused: false,
         qIndex: 0,
+        roundToken: "",
         timeLeft: 20,
         questionStartTime: 0,
         config: {
@@ -708,7 +721,8 @@
     let draftQuestionImg = "";
     let selectedAvatar = "✝️";
     let myTeamId = sessionStorage.getItem("marmina_team_id") || "";
-    let mySubmittedQIndex = -1;
+    let mySubmittedRoundToken = "";
+    let lastCelebratedToken = "";
     let soundEnabled = true;
     let synth = null;
     let mqttClient = null;
@@ -754,8 +768,12 @@
           quizTitle: state.config.quizTitle,
           churchName: state.config.churchName,
           stage: state.stage,
+          ended: Boolean(state.ended),
+          qIndex: state.qIndex || 0,
+          roundToken: state.roundToken || "",
           savedAt: new Date().toLocaleString("ar-EG"),
           questionsCount: state.questions.length,
+          config: JSON.parse(JSON.stringify(state.config)),
           teams: [...state.teams].sort((a, b) => (b.score || 0) - (a.score || 0)),
           questions: JSON.parse(JSON.stringify(state.questions))
         };
@@ -809,6 +827,17 @@
           synth.triggerAttackRelease(n, "8n", now + i * 0.12);
         });
       } catch (_) {}
+    }
+
+    function triggerWinnerConfetti(intense = false) {
+      if (!window.confetti) return;
+      if (intense) {
+        confetti({ particleCount: 140, spread: 85, origin: { y: 0.58 } });
+        setTimeout(() => confetti({ particleCount: 95, angle: 60, spread: 65, origin: { x: 0.15, y: 0.65 } }), 220);
+        setTimeout(() => confetti({ particleCount: 95, angle: 120, spread: 65, origin: { x: 0.85, y: 0.65 } }), 420);
+      } else {
+        confetti({ particleCount: 90, spread: 70, origin: { y: 0.6 } });
+      }
     }
 
     function applyBrandingToDom() {
@@ -866,7 +895,6 @@
       if (val === HOST_SECRET_PIN) {
         sessionStorage.setItem("marmina_host_auth", "1");
         document.getElementById("hostPinError").classList.add("hidden");
-        // Generate a fresh room code on each Owner login session while preserving config/questions
         if (sessionStorage.getItem("marmina_host_session_started") !== "1") {
           sessionStorage.setItem("marmina_host_session_started", "1");
           createNewRoomSession();
@@ -979,8 +1007,8 @@
         }
       } else if (msg.type === "INSTANT_JOIN" && isHostAuthenticated()) {
         if (String(msg.roomPin).trim() !== String(state.roomPin).trim()) return;
-        const exists = state.teams.some(t => t.id === msg.id);
-        if (!exists) {
+        const existing = state.teams.find(t => t.id === msg.id);
+        if (!existing) {
           state.teams.push({
             id: msg.id,
             name: msg.name,
@@ -992,9 +1020,14 @@
           });
           playTone(["C5", "E5", "G5"]);
           persistState(true);
+        } else {
+          existing.name = msg.name || existing.name;
+          existing.avatar = msg.avatar || existing.avatar;
+          persistState(true);
         }
       } else if (msg.type === "SUBMIT_ANSWER" && isHostAuthenticated()) {
-        if (state.stage !== "question" || state.paused) return;
+        if (state.stage !== "question" || state.paused || state.ended) return;
+        if (msg.roundToken && state.roundToken && msg.roundToken !== state.roundToken) return;
         const team = state.teams.find(t => t.id === msg.teamId);
         const q = state.questions[state.qIndex];
         if (!team || !q || team.lastAnswer !== null) return;
@@ -1011,6 +1044,14 @@
         team.lastPoints = pts;
         team.score = (team.score || 0) + pts;
         persistState(true);
+
+        // #3 Skip remaining question time once all teams have answered
+        const allAnswered = state.teams.length > 0 && state.teams.every(t => t.lastAnswer !== null);
+        if (allAnswered) {
+          clearTimers();
+          state.timeLeft = 0;
+          revealAnswerNow();
+        }
       }
     }
 
@@ -1030,6 +1071,11 @@
       if (code.length !== 4) return showToast("أدخل كود الغرفة المكون من 4 أرقام");
       if (!name) return showToast("اكتب اسم الفريق");
 
+      const archivedMatch = savedRooms.find(r => String(r.roomPin).trim() === code);
+      if (archivedMatch && archivedMatch.ended) {
+        return showToast("هذه الغرفة تم إنهاؤها");
+      }
+
       const id = myTeamId || ("team_" + Math.random().toString(36).slice(2, 9));
       myTeamId = id;
       sessionStorage.setItem("marmina_team_id", id);
@@ -1039,7 +1085,20 @@
 
       subscribeToRoomTopic(code);
 
-      if (!state.teams.some(t => t.id === id)) {
+      if (archivedMatch && String(state.roomPin).trim() !== code) {
+        state = {
+          ...createInitialState(code),
+          ...archivedMatch,
+          roomPin: code,
+          ended: false,
+          config: { ...createInitialState().config, ...(archivedMatch.config || {}) },
+          questions: archivedMatch.questions || createInitialState().questions,
+          teams: archivedMatch.teams || []
+        };
+      }
+
+      const existingTeam = state.teams.find(t => t.id === id);
+      if (!existingTeam) {
         state.teams.push({
           id,
           name,
@@ -1070,22 +1129,26 @@
 
     function submitLeaderAnswer(optIdx) {
       const q = state.questions[state.qIndex];
-      if (!q || mySubmittedQIndex === state.qIndex) return;
-      mySubmittedQIndex = state.qIndex;
+      if (!q || state.stage !== "question" || state.paused || state.ended) return;
+      const token = state.roundToken || `q_${state.qIndex}`;
+      if (mySubmittedRoundToken === token) return;
+      mySubmittedRoundToken = token;
       playTone(["C5"]);
 
       if (isHostAuthenticated()) {
         handleIncomingMessage("", {
           type: "SUBMIT_ANSWER",
           teamId: myTeamId,
-          optionIndex: optIdx
+          optionIndex: optIdx,
+          roundToken: token
         });
       } else {
         publishToHost({
           type: "SUBMIT_ANSWER",
           roomPin: sessionStorage.getItem("marmina_leader_room_pin") || state.roomPin,
           teamId: myTeamId,
-          optionIndex: optIdx
+          optionIndex: optIdx,
+          roundToken: token
         });
       }
       renderLeaderView();
@@ -1130,10 +1193,16 @@
         const container = document.getElementById("leaderStageContent");
         const q = state.questions[state.qIndex];
 
+        if (state.ended) {
+          container.innerHTML = `<div class="text-2xl font-black text-amber-300 mb-2">تم إنهاء الغرفة</div><p class="text-sm text-slate-300">انتهت جلسة هذه المسابقة من شاشة Owner.</p>`;
+          return;
+        }
+
         if (state.stage === "lobby") {
           container.innerHTML = `<div class="text-xl font-extrabold text-amber-300 mb-2">أهلاً بك في الغرفة!</div><p class="text-sm text-slate-300">استعد.. سيبدأ السؤال الأول قريباً.</p>`;
         } else if (state.stage === "question" && q) {
-          if (mySubmittedQIndex === state.qIndex) {
+          const activeToken = state.roundToken || `q_${state.qIndex}`;
+          if (mySubmittedRoundToken === activeToken) {
             container.innerHTML = `<div class="text-4xl mb-3 text-emerald-400"><i class="fa-solid fa-circle-check"></i></div><div class="text-xl font-black mb-1">تم إرسال إجابتك!</div><p class="text-sm text-slate-300">بانتظار انتهاء الوقت وكشف النتيجة.</p>`;
           } else {
             const opts = q.type === "tf" ? ["صح", "خطأ"] : q.options;
@@ -1161,7 +1230,28 @@
             <div class="text-sm font-bold">نقاط هذه الجولة: <span class="text-amber-400">+${myTeam.lastPoints || 0}</span></div>
           `;
         } else if (state.stage === "leaderboard" || state.stage === "podium") {
+          const winner = sorted[0];
+          const isFirstPlace = Boolean(winner && winner.id === myTeam.id && (winner.score || 0) > 0);
+          const celKey = `${state.roomPin}_${state.stage}_${winner ? winner.id : ""}_${state.roundToken || ""}`;
+
+          if (state.stage === "podium" && isFirstPlace && lastCelebratedToken !== celKey) {
+            lastCelebratedToken = celKey;
+            triggerWinnerConfetti(true);
+            playTone(["C5", "E5", "G5", "C6"]);
+          }
+
+          const winnerBanner = (state.stage === "podium" && isFirstPlace)
+            ? `
+              <div class="winner-celebration-box rounded-2xl p-4 mb-4 text-center">
+                <div class="text-4xl mb-1">🏆🎉👑</div>
+                <div class="text-xl font-black text-amber-300">ألف مبروك! فريقكم في المركز الأول!</div>
+                <div class="text-xs text-amber-100 mt-1">أداء رائع ومميز — ${myTeam.score || 0} نقطة</div>
+              </div>
+            `
+            : "";
+
           container.innerHTML = `
+            ${winnerBanner}
             <div class="text-xl font-black text-amber-300 mb-3">${state.stage === "podium" ? "الترتيب النهائي" : "لوحة المتصدرين"}</div>
             <div class="space-y-2 text-right">
               ${sorted.map((t, i) => `
@@ -1189,7 +1279,6 @@
         ? '<i class="fa-solid fa-play ml-1"></i> استئناف'
         : '<i class="fa-solid fa-pause ml-1"></i> إيقاف مؤقت';
 
-      // Teams grid
       const sorted = getSortedTeams();
       document.getElementById("hostTeamsGrid").innerHTML = sorted.length
         ? sorted.map((t, idx) => `
@@ -1219,17 +1308,21 @@
 
       listEl.innerHTML = savedRooms.map((room, i) => {
         const topTeam = room.teams && room.teams[0] ? `${room.teams[0].avatar || "✝️"} ${room.teams[0].name} (${room.teams[0].score || 0})` : "لا توجد نتائج";
+        const isCurrent = String(room.roomPin) === String(state.roomPin);
         return `
-          <div class="p-4 rounded-2xl bg-black/35 border border-white/10 space-y-2">
+          <div class="p-4 rounded-2xl bg-black/35 border ${isCurrent ? "border-amber-400/60" : "border-white/10"} space-y-2">
             <div class="flex items-center justify-between">
               <span class="font-black text-amber-400 text-lg">كود: ${room.roomPin}</span>
               <span class="text-[11px] text-slate-400">${room.savedAt || ""}</span>
             </div>
             <div class="text-sm font-bold truncate">${room.quizTitle || "مسابقة"}</div>
             <div class="text-xs text-emerald-300 truncate">الأول: ${topTeam}</div>
-            <div class="flex gap-2 pt-1">
+            <div class="flex flex-wrap gap-2 pt-1">
+              <button type="button" onclick="reenterSavedRoom(${i})" class="px-3 py-1.5 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-200 border border-emerald-400/30 text-xs font-bold">
+                <i class="fa-solid fa-door-open ml-1"></i> العودة للغرفة
+              </button>
               <button type="button" onclick="inspectSavedRoom(${i})" class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold">
-                <i class="fa-solid fa-eye ml-1"></i> عرض التفاصيل والنتائج
+                <i class="fa-solid fa-eye ml-1"></i> التفاصيل
               </button>
               <button type="button" onclick="deleteSavedRoom(${i})" class="px-3 py-1.5 rounded-xl bg-rose-500/25 hover:bg-rose-500/40 text-rose-200 text-xs font-bold">
                 <i class="fa-solid fa-trash ml-1"></i> حذف
@@ -1238,6 +1331,34 @@
           </div>
         `;
       }).join("");
+    }
+
+    function reenterSavedRoom(idx) {
+      const room = savedRooms[idx];
+      if (!room) return;
+      if (state.teams.length > 0 && String(state.roomPin) !== String(room.roomPin)) {
+        saveRoomSnapshotToArchive();
+      }
+      clearTimers();
+      const base = createInitialState(String(room.roomPin));
+      state = {
+        ...base,
+        ...room,
+        roomPin: String(room.roomPin),
+        ended: false,
+        paused: false,
+        config: { ...base.config, ...(room.config || {}) },
+        questions: Array.isArray(room.questions) && room.questions.length ? JSON.parse(JSON.stringify(room.questions)) : base.questions,
+        teams: Array.isArray(room.teams) ? JSON.parse(JSON.stringify(room.teams)) : []
+      };
+      if (state.stage === "question") {
+        const q = state.questions[state.qIndex];
+        state.timeLeft = Number(q?.time) || 20;
+        state.questionStartTime = Date.now();
+      }
+      subscribeToRoomTopic(state.roomPin);
+      persistState(true);
+      showToast("تمت العودة إلى الغرفة بكود: " + state.roomPin);
     }
 
     function inspectSavedRoom(idx) {
@@ -1339,10 +1460,33 @@
 
       if (state.stage === "leaderboard" || state.stage === "podium") {
         const isPodium = state.stage === "podium";
+        const champ = sortedTeams[0];
+        const champBox = isPodium && champ && (champ.score || 0) > 0
+          ? `
+            <div class="winner-celebration-box rounded-3xl p-6 max-w-2xl mx-auto mb-6 text-center">
+              <div class="text-5xl mb-2">🏆🎊👑</div>
+              <div class="text-xs font-extrabold uppercase tracking-wider text-amber-200 mb-1">بطل المسابقة — المركز الأول</div>
+              <div class="text-3xl md:text-4xl font-black text-amber-300 mb-1">${champ.avatar || "✝️"} ${champ.name}</div>
+              <div class="text-lg font-extrabold text-emerald-300">بمجموع ${champ.score || 0} نقطة</div>
+            </div>
+          `
+          : "";
+
+        const endRoomBtn = isPodium
+          ? `
+            <div class="text-center mt-8">
+              <button type="button" onclick="finishAndCloseRoom()" class="px-6 py-3.5 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-black text-base shadow-lg transition">
+                <i class="fa-solid fa-flag-checkered ml-2"></i> إنهاء الغرفة
+              </button>
+            </div>
+          `
+          : "";
+
         stageEl.innerHTML = `
           <div class="text-center mb-6">
             <h2 class="text-3xl font-black text-amber-300">${isPodium ? "منصة التتويج النهائية" : "لوحة المتصدرين المباشرة"}</h2>
           </div>
+          ${champBox}
           <div class="space-y-3 max-w-2xl mx-auto">
             ${sortedTeams.map((t, i) => `
               <div class="p-4 rounded-2xl flex items-center justify-between ${i === 0 ? "bg-amber-500/25 border-2 border-amber-400" : "bg-white/10"}">
@@ -1355,8 +1499,18 @@
               </div>
             `).join("")}
           </div>
+          ${endRoomBtn}
         `;
       }
+    }
+
+    function finishAndCloseRoom() {
+      clearTimers();
+      state.ended = true;
+      state.paused = false;
+      saveRoomSnapshotToArchive();
+      persistState(true);
+      showToast("تم إنهاء الغرفة وحفظ نتائجها في الأرشيف");
     }
 
     function clearTimers() {
@@ -1368,6 +1522,7 @@
 
     function startQuizFlow() {
       if (!state.questions.length) return showToast("أضف سؤالاً واحداً على الأقل أولاً");
+      state.ended = false;
       state.qIndex = 0;
       launchQuestion(0);
     }
@@ -1377,7 +1532,9 @@
       const q = state.questions[index];
       if (!q) return showLeaderboardStage(true);
 
+      state.ended = false;
       state.qIndex = index;
+      state.roundToken = `r_${index}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       state.stage = "question";
       state.paused = false;
       state.timeLeft = Number(q.time) || 20;
@@ -1429,8 +1586,9 @@
       clearTimers();
       state.stage = isFinal ? "podium" : "leaderboard";
       state.paused = false;
-      if (isFinal && window.confetti) {
-        confetti({ particleCount: 90, spread: 70, origin: { y: 0.6 } });
+      if (isFinal) {
+        triggerWinnerConfetti(true);
+        playTone(["C5", "E5", "G5", "C6"]);
       }
       persistState(true);
 
@@ -1451,6 +1609,7 @@
 
     function returnToLobby() {
       clearTimers();
+      state.ended = false;
       state.stage = "lobby";
       state.paused = false;
       persistState(true);
@@ -1610,15 +1769,15 @@
       const q = state.questions.find(item => item.id === id);
       if (!q) return;
       document.getElementById("editQuestionId").value = q.id;
-      document.getElementById("qFormHeading").textContent = "تعديل السؤال";
+      document.getElementById("qFormHeading").textContent = "تعديل السؤال بالكامل";
       document.getElementById("qTypeInput").value = q.type || "mcq";
       document.getElementById("qTimeInput").value = q.time || 20;
       document.getElementById("qDifficultyInput").value = q.difficulty || "متوسط";
       document.getElementById("qTextInput").value = q.text || "";
-      document.getElementById("qOpt0").value = q.options?.[0] || "";
-      document.getElementById("qOpt1").value = q.options?.[1] || "";
-      document.getElementById("qOpt2").value = q.options?.[2] || "";
-      document.getElementById("qOpt3").value = q.options?.[3] || "";
+      document.getElementById("qOpt0").value = q.options?.[0] ?? "";
+      document.getElementById("qOpt1").value = q.options?.[1] ?? "";
+      document.getElementById("qOpt2").value = q.options?.[2] ?? "";
+      document.getElementById("qOpt3").value = q.options?.[3] ?? "";
       document.getElementById("qCorrectInput").value = String(q.correct ?? 0);
       document.getElementById("qVerseInput").value = q.verse || "";
       draftQuestionImg = q.image || "";
@@ -1630,6 +1789,7 @@
         prev.classList.add("hidden");
       }
       toggleQuestionOptionsByType();
+      document.getElementById("questionEditorBox")?.scrollIntoView({ behavior: "smooth", block: "start" });
     }
 
     function deleteQuestionById(id) {
@@ -1641,21 +1801,75 @@
 
     function renderAdminQuestionsList() {
       document.getElementById("adminQuestionsCount").textContent = state.questions.length;
-      document.getElementById("adminQuestionsList").innerHTML = state.questions.map((q, idx) => `
-        <div class="p-3 rounded-2xl bg-black/30 border border-white/10 flex items-center justify-between gap-3">
-          <div class="min-w-0">
-            <div class="text-xs text-amber-300 font-bold">#${idx + 1} • ${q.type === "tf" ? "صح/خطأ" : "اختيار من 4"} • ${q.time || 20} ث ${q.image ? "• صورة" : ""}</div>
-            <div class="font-bold text-sm truncate">${q.text}</div>
+      document.getElementById("adminQuestionsList").innerHTML = state.questions.map((q, idx) => {
+        const opts = q.type === "tf" ? ["صح", "خطأ"] : (q.options || []);
+        const optsBadges = opts.map((o, i) => `
+          <span class="px-2.5 py-1 rounded-lg text-xs font-bold ${i === Number(q.correct) ? "bg-emerald-500/25 text-emerald-200 border border-emerald-400/50" : "bg-white/10 text-slate-200"}">
+            ${i + 1}. ${o || ""} ${i === Number(q.correct) ? "✓" : ""}
+          </span>
+        `).join("");
+        return `
+          <div class="p-3.5 rounded-2xl bg-black/30 border border-white/10 space-y-2">
+            <div class="flex items-start justify-between gap-3">
+              <div class="min-w-0">
+                <div class="text-xs text-amber-300 font-bold">#${idx + 1} • ${q.type === "tf" ? "صح/خطأ" : "اختيار من 4"} • ${q.time || 20} ث ${q.image ? "• صورة" : ""}</div>
+                <div class="font-extrabold text-sm">${q.text}</div>
+              </div>
+              <div class="flex gap-2 shrink-0">
+                <button type="button" onclick="editQuestionById('${q.id}')" class="px-3 py-1.5 rounded-xl bg-amber-500/25 hover:bg-amber-500/40 text-amber-200 border border-amber-400/30 text-xs font-bold">
+                  <i class="fa-solid fa-pen ml-1"></i> تعديل
+                </button>
+                <button type="button" onclick="deleteQuestionById('${q.id}')" class="px-3 py-1.5 rounded-xl bg-rose-500/25 hover:bg-rose-500/40 text-rose-200 text-xs font-bold">حذف</button>
+              </div>
+            </div>
+            <div class="flex flex-wrap gap-1.5">${optsBadges}</div>
           </div>
-          <div class="flex gap-2 shrink-0">
-            <button type="button" onclick="editQuestionById('${q.id}')" class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold">تعديل</button>
-            <button type="button" onclick="deleteQuestionById('${q.id}')" class="px-3 py-1.5 rounded-xl bg-rose-500/25 hover:bg-rose-500/40 text-rose-200 text-xs font-bold">حذف</button>
-          </div>
-        </div>
-      `).join("");
+        `;
+      }).join("");
     }
 
-    // JSON Questions Import & Sample
+    // #2 Robust JSON Question Bank Parser
+    function extractOptionsFromJsonItem(item) {
+      if (Array.isArray(item.options) && item.options.length) {
+        return item.options.map(o => typeof o === "object" && o !== null ? String(o.text ?? o.label ?? o.value ?? "").trim() : String(o ?? "").trim());
+      }
+      if (Array.isArray(item.choices) && item.choices.length) {
+        return item.choices.map(o => typeof o === "object" && o !== null ? String(o.text ?? o.label ?? o.value ?? "").trim() : String(o ?? "").trim());
+      }
+      if (Array.isArray(item.answers) && item.answers.length) {
+        return item.answers.map(o => typeof o === "object" && o !== null ? String(o.text ?? o.label ?? o.value ?? "").trim() : String(o ?? "").trim());
+      }
+      if (item.options && typeof item.options === "object") {
+        const keys = ["a", "b", "c", "d", "0", "1", "2", "3", "opt1", "opt2", "opt3", "opt4"];
+        const found = keys.filter(k => item.options[k] !== undefined && item.options[k] !== null).map(k => String(item.options[k]).trim());
+        if (found.length) return found;
+      }
+      const flatKeys = ["option1", "option2", "option3", "option4", "choice1", "choice2", "choice3", "choice4", "opt1", "opt2", "opt3", "opt4", "a", "b", "c", "d"];
+      const flatFound = flatKeys.filter(k => item[k] !== undefined && item[k] !== null && String(item[k]).trim() !== "").map(k => String(item[k]).trim());
+      if (flatFound.length) return flatFound;
+      return [];
+    }
+
+    function resolveCorrectIndex(item, opts) {
+      const rawCorrect = item.correct ?? item.answerIndex ?? item.correctIndex ?? item.rightAnswer ?? item.answer;
+      if (typeof rawCorrect === "number" && !Number.isNaN(rawCorrect)) {
+        return Math.min(opts.length - 1, Math.max(0, rawCorrect));
+      }
+      if (typeof rawCorrect === "string") {
+        const trimmed = rawCorrect.trim();
+        if (/^[0-9]+$/.test(trimmed)) {
+          return Math.min(opts.length - 1, Math.max(0, Number(trimmed)));
+        }
+        const letterMap = { a: 0, b: 1, c: 2, d: 3, "أ": 0, "ب": 1, "ج": 2, "د": 3 };
+        if (letterMap[trimmed.toLowerCase()] !== undefined) {
+          return Math.min(opts.length - 1, Math.max(0, letterMap[trimmed.toLowerCase()]));
+        }
+        const matchedIdx = opts.findIndex(o => o.trim() === trimmed);
+        if (matchedIdx !== -1) return matchedIdx;
+      }
+      return 0;
+    }
+
     function handleJsonFileUpload(event) {
       const file = event.target.files?.[0];
       if (!file) return;
@@ -1663,25 +1877,30 @@
       reader.onload = ev => {
         try {
           const parsed = JSON.parse(ev.target.result);
-          const rawList = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.questions) ? parsed.questions : null);
+          const rawList = Array.isArray(parsed)
+            ? parsed
+            : (Array.isArray(parsed.questions) ? parsed.questions : (Array.isArray(parsed.data) ? parsed.data : null));
           if (!rawList || !rawList.length) {
             return showToast("ملف JSON يجب أن يحتوي على مصفوفة أسئلة");
           }
 
           const normalized = rawList.map((item, idx) => {
-            const isTf = item.type === "tf" || (Array.isArray(item.options) && item.options.length === 2 && (item.options.includes("صح") || item.options.includes("خطأ")));
+            const extractedOpts = extractOptionsFromJsonItem(item);
+            const isTf = item.type === "tf" || item.type === "true_false" ||
+              (extractedOpts.length === 2 && (extractedOpts.includes("صح") || extractedOpts.includes("خطأ")));
             const opts = isTf
               ? ["صح", "خطأ"]
-              : (Array.isArray(item.options) && item.options.length >= 2 ? item.options.slice(0, 4) : ["اختيار 1", "اختيار 2", "اختيار 3", "اختيار 4"]);
+              : (extractedOpts.length >= 2 ? extractedOpts.slice(0, 4) : ["اختيار 1", "اختيار 2", "اختيار 3", "اختيار 4"]);
+
             return {
-              id: item.id || ("q_json_" + Date.now() + "_" + idx),
+              id: item.id || ("q_json_" + Date.now() + "_" + idx + "_" + Math.random().toString(36).slice(2, 5)),
               type: isTf ? "tf" : "mcq",
-              text: String(item.text || item.question || `سؤال ${idx + 1}`).trim(),
+              text: String(item.text || item.question || item.title || `سؤال ${idx + 1}`).trim(),
               options: opts,
-              correct: Math.min(opts.length - 1, Math.max(0, Number(item.correct ?? item.answerIndex ?? 0) || 0)),
-              time: Math.max(5, Number(item.time || item.duration || 20) || 20),
-              difficulty: String(item.difficulty || "متوسط"),
-              verse: String(item.verse || item.reference || "").trim(),
+              correct: resolveCorrectIndex(item, opts),
+              time: Math.max(5, Number(item.time || item.duration || item.seconds || 20) || 20),
+              difficulty: String(item.difficulty || item.level || "متوسط"),
+              verse: String(item.verse || item.reference || item.note || "").trim(),
               image: typeof item.image === "string" ? item.image : ""
             };
           });
@@ -1689,7 +1908,7 @@
           state.questions.push(...normalized);
           renderAdminQuestionsList();
           persistState(true);
-          showToast(`تم استيراد وتنسيق ${normalized.length} سؤال بنجاح`);
+          showToast(`تم استيراد وتنسيق ${normalized.length} سؤال واختياراتهم بنجاح`);
         } catch (_) {
           showToast("خطأ في صيغة ملف JSON");
         }
@@ -1823,6 +2042,7 @@
 
     function resetScoresAndRestart() {
       clearTimers();
+      state.ended = false;
       state.teams.forEach(t => {
         t.score = 0;
         t.lastAnswer = null;
@@ -1897,7 +2117,8 @@
       sessionStorage.removeItem("marmina_team_avatar");
       sessionStorage.removeItem("marmina_leader_room_pin");
       myTeamId = "";
-      mySubmittedQIndex = -1;
+      mySubmittedRoundToken = "";
+      lastCelebratedToken = "";
       closeExitModal();
       renderCurrentRoleView();
       showToast("تم الخروج");
