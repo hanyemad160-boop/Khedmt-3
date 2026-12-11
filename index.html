@@ -2123,7 +2123,83 @@
       renderCurrentRoleView();
       showToast("تم الخروج");
     }
-
+  countdownTimer=setInterval(()=>{
+    if(state.paused||state.stage!=='question') return;
+    state.timeLeft=Math.max(0,state.timeLeft-1); persistState(true);
+    if(state.timeLeft<=0){clearInterval(countdownTimer);revealAnswerNow();}
+  },1000);
+}
+function enterRoomState(st){
+  clearTimers(); const b=createInitialState();
+  state={...b,...st,config:{...b.config,...(st.config||{})},questions:st.questions&&st.questions.length?st.questions:b.questions,
+    pendingRequests:st.pendingRequests||[],teams:st.teams||[],ended:false};
+  celebrationShown=false; hideCelebration(); persistState(true);
+  if(state.stage==='question') startCountdown();
+}
+function fetchRoomRemote(pin){
+  return new Promise(res=>{
+    if(!mqttClient||!mqttClient.connected) return res(null);
+    pendingEnter={pin,res}; mqttClient.subscribe(`marmina/frafra/${pin}/sync`);
+    setTimeout(()=>{ if(pendingEnter&&pendingEnter.pin===pin){pendingEnter=null;try{mqttClient.unsubscribe(`marmina/frafra/${pin}/sync`);}catch(_){}res(null);} },2500);
+  });
+}
+async function enterRoomByCode(pinArg){
+  const pin=String(pinArg||$id('archiveCodeInput').value||'').trim();
+  if(!/^\d{4}$/.test(pin)) return showToast('أدخل كود غرفة من 4 أرقام');
+  if(pin===state.roomPin){closeArchive();return showToast('أنت داخل هذه الغرفة بالفعل');}
+  let local=null; try{local=JSON.parse(localStorage.getItem('marmina_room_'+pin));}catch(_){}
+  showToast('جاري فتح الغرفة...');
+  const remote=await fetchRoomRemote(pin);
+  const st=(remote&&(!local||(remote.savedAt||0)>(local.savedAt||0)))?remote:local;
+  if(!st) return showToast('لم يتم العثور على غرفة بهذا الكود');
+  enterRoomState(st); closeArchive(); showToast('تم الدخول إلى الغرفة '+pin);
+}
+function notifyRoomClosed(pin){
+  if(!mqttClient||!mqttClient.connected) return;
+  mqttClient.publish(`marmina/frafra/${pin}/closed`,JSON.stringify({type:'ROOM_CLOSED',roomPin:pin}));
+  mqttClient.publish(`marmina/frafra/${pin}/sync`,'',{retain:true});
+}
+function deleteRoom(pin){
+  if(!confirm('حذف الغرفة '+pin+' نهائياً؟')) return;
+  const wasCurrent=pin===state.roomPin;
+  if(wasCurrent) clearTimers();
+  notifyRoomClosed(pin);
+  localStorage.removeItem('marmina_room_'+pin);
+  const idx=readRoomsIndex(); delete idx[pin]; localStorage.setItem('marmina_rooms_index_v1',JSON.stringify(idx));
+  if(wasCurrent) enterRoomState(freshRoomFrom(state));
+  renderArchiveList(); showToast('تم حذف الغرفة');
+}
+function endRoom(){
+  if(!confirm('إنهاء الغرفة؟ سيخرج اللاعبون وتُفتح غرفة جديدة بنفس الأسئلة والإعدادات. تبقى هذه الغرفة في الأرشيف.')) return;
+  clearTimers(); hideCelebration();
+  const pin=state.roomPin; state.ended=true; persistState(false);
+  notifyRoomClosed(pin);
+  enterRoomState(freshRoomFrom(state));
+  showToast('تم إنهاء الغرفة، كود الغرفة الجديدة: '+state.roomPin);
+}
+function openArchive(){
+  renderArchiveList(); const m=$id('archiveModal'); m.classList.remove('hidden'); m.classList.add('flex');
+}
+function closeArchive(){const m=$id('archiveModal');m.classList.add('hidden');m.classList.remove('flex');}
+function renderArchiveList(){
+  if(isOwner()) try{updateRoomsIndex();}catch(_){}
+  const rows=Object.values(readRoomsIndex()).sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));
+  const sn={lobby:'لوبي',question:'سؤال جارٍ',reveal:'كشف الإجابة',leaderboard:'ترتيب',podium:'النتيجة النهائية'};
+  $id('archiveList').innerHTML=rows.length?rows.map(r=>`
+    <div class="p-3.5 rounded-2xl bg-black/30 border ${r.pin===state.roomPin?'border-amber-400/70':'border-white/10'} flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <div class="flex items-center gap-2"><span class="text-2xl font-black text-amber-400 tracking-widest">${esc(r.pin)}</span>
+          ${r.pin===state.roomPin?'<span class="text-[11px] px-2 py-0.5 rounded-full bg-amber-500/25 text-amber-200 font-bold">الحالية</span>':''}
+          ${r.ended?'<span class="text-[11px] px-2 py-0.5 rounded-full bg-rose-500/25 text-rose-200 font-bold">منتهية</span>':''}</div>
+        <div class="text-xs text-slate-300 mt-1">${esc(r.title||'')} • ${r.teams} فرق • ${r.qCount} سؤال • ${sn[r.stage]||''}</div>
+        <div class="text-[11px] text-slate-400">${new Date(r.updatedAt||Date.now()).toLocaleString('ar-EG')}</div>
+      </div>
+      <div class="flex gap-2">
+        ${r.pin===state.roomPin?'':`<button onclick="enterRoomByCode('${r.pin}')" class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs">دخول</button>`}
+        <button onclick="deleteRoom('${r.pin}')" class="px-4 py-2 rounded-xl bg-rose-500/25 hover:bg-rose-500/40 text-rose-200 font-bold text-xs">حذف</button>
+      </div>
+    </div>`).join(''):'<div class="text-sm text-slate-400">لا توجد غرف محفوظة.</div>';
+}
     // Boot
     applyBrandingToDom();
     renderCurrentRoleView();
