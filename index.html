@@ -2199,7 +2199,98 @@ function renderArchiveList(){
         <button onclick="deleteRoom('${r.pin}')" class="px-4 py-2 rounded-xl bg-rose-500/25 hover:bg-rose-500/40 text-rose-200 font-bold text-xs">حذف</button>
       </div>
     </div>`).join(''):'<div class="text-sm text-slate-400">لا توجد غرف محفوظة.</div>';
+}function handleJsonFileUpload(event){
+  const file=event.target.files?.[0]; if(!file) return;
+  const reader=new FileReader();
+  reader.onload=ev=>{
+    try{
+      const parsed=JSON.parse(String(ev.target.result).replace(/^\uFEFF/,''));
+      const list=extractQuestionList(parsed);
+      if(!list||!list.length) return showToast('ملف JSON يجب أن يحتوي على مصفوفة أسئلة');
+      const ob=detectOneBased(list), out=list.map((it,i)=>normalizeQuestion(it,i,ob));
+      state.questions.push(...out); renderAdminQuestionsList(); persistState(true);
+      const bad=out.filter(q=>q.needsReview).length;
+      showToast(`تم استيراد ${out.length} سؤال`+(bad?` (${bad} تحتاج مراجعة ⚠)`:''));
+    }catch(_){showToast('خطأ في صيغة ملف JSON');}
+  };
+  reader.readAsText(file,'utf-8'); event.target.value='';
 }
+function renderAdminQuestionsList(){
+  $id('adminQuestionsCount').textContent=state.questions.length;
+  $id('adminQuestionsList').innerHTML=state.questions.map((q,idx)=>{
+    const opts=q.type==='tf'?['صح','خطأ']:(q.options||[]);
+    return `<div class="p-3 rounded-2xl bg-black/30 border ${q.needsReview?'border-amber-400/70':'border-white/10'} space-y-2">
+      <div class="flex items-center justify-between gap-3">
+        <div class="min-w-0">
+          <div class="text-xs text-amber-300 font-bold">#${idx+1} • ${q.type==='tf'?'صح/خطأ':'اختيار من 4'} • ${q.time||20} ث ${q.image?'• صورة':''} ${q.needsReview?'• ⚠ راجع السؤال':''}</div>
+          <div class="font-bold text-sm">${esc(q.text)}</div>
+        </div>
+        <div class="flex gap-2 shrink-0">
+          <button type="button" onclick="editQuestionById('${q.id}')" class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold">تعديل</button>
+          <button type="button" onclick="deleteQuestionById('${q.id}')" class="px-3 py-1.5 rounded-xl bg-rose-500/25 hover:bg-rose-500/40 text-rose-200 text-xs font-bold">حذف</button>
+        </div>
+      </div>
+      <div class="grid sm:grid-cols-2 gap-1.5 text-xs">${opts.map((o,i)=>`<div class="px-2.5 py-1.5 rounded-lg ${i===Number(q.correct)?'bg-emerald-500/25 text-emerald-200 font-bold':'bg-white/5'}">${i===Number(q.correct)?'✓ ':''}${esc(o)}</div>`).join('')}</div>
+    </div>`;
+  }).join('');
+}
+function editQuestionById(id){
+  const q=state.questions.find(x=>x.id===id); if(!q) return;
+  $id('editQuestionId').value=q.id; $id('qFormHeading').textContent='تعديل السؤال';
+  $id('qTypeInput').value=q.type||'mcq'; $id('qTimeInput').value=q.time||20;
+  $id('qDifficultyInput').value=q.difficulty||'متوسط'; $id('qTextInput').value=q.text||'';
+  for(let i=0;i<4;i++) $id('qOpt'+i).value=(q.type==='tf'?'':(q.options?.[i]||''));
+  $id('qCorrectInput').value=String(q.correct??0); $id('qVerseInput').value=q.verse||'';
+  draftQuestionImg=q.image||''; const prev=$id('qImagePreview');
+  if(draftQuestionImg){prev.src=draftQuestionImg;prev.classList.remove('hidden');}else prev.classList.add('hidden');
+  toggleQuestionOptionsByType();
+  $id('qFormHeading').scrollIntoView({behavior:'smooth',block:'center'});
+}
+function saveManualQuestion(){
+  const text=($id('qTextInput').value||'').trim();
+  if(!text) return showToast('اكتب نص السؤال أولاً');
+  const type=$id('qTypeInput').value; let options, correct=Number($id('qCorrectInput').value)||0;
+  if(type==='tf') options=['صح','خطأ'];
+  else{
+    const raw=[0,1,2,3].map(i=>$id('qOpt'+i).value.trim());
+    options=raw.filter(Boolean);
+    if(options.length<2) return showToast('اكتب اختيارين على الأقل');
+    if(!raw[correct]) return showToast('الإجابة الصحيحة تشير إلى اختيار فارغ');
+    correct=raw.slice(0,correct).filter(Boolean).length;
+  }
+  const editId=$id('editQuestionId').value;
+  const qObj={id:editId||('q_'+Date.now()+'_'+Math.random().toString(36).slice(2,6)),type,text,options,correct,
+    time:Math.max(5,Number($id('qTimeInput').value)||20),difficulty:$id('qDifficultyInput').value||'متوسط',
+    verse:($id('qVerseInput').value||'').trim(),image:draftQuestionImg||''};
+  if(editId){const i=state.questions.findIndex(x=>x.id===editId); if(i!==-1) state.questions[i]=qObj; else state.questions.push(qObj);}
+  else state.questions.push(qObj);
+  clearQuestionForm(); renderAdminQuestionsList(); persistState(true); showToast('تم حفظ السؤال بنجاح');
+}
+
+// ---------- عناصر الواجهة الجديدة ----------
+document.head.insertAdjacentHTML('beforeend','<style>@keyframes trophyPop{0%{transform:scale(0) rotate(-30deg);opacity:0}70%{transform:scale(1.25) rotate(8deg)}100%{transform:scale(1) rotate(0);opacity:1}}@keyframes trophyFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}</style>');
+const _admBtn=document.querySelector('button[onclick^="openAdminModal"]');
+if(_admBtn) _admBtn.insertAdjacentHTML('afterend','<button onclick="openArchive()" class="px-4 py-2.5 rounded-2xl bg-indigo-500/30 hover:bg-indigo-500/40 border border-indigo-400/30 font-black text-sm"><i class="fa-solid fa-box-archive ml-1"></i> أرشيف الغرف</button>');
+$id('hostMainStage').insertAdjacentHTML('afterend',`<div id="endRoomBar" class="hidden glass-card rounded-3xl p-4 flex flex-wrap items-center justify-between gap-3">
+  <div class="text-sm font-bold text-amber-200">انتهت المسابقة. لإغلاق الغرفة وفتح غرفة جديدة بنفس الأسئلة والإعدادات اضغط إنهاء الغرفة.</div>
+  <div class="flex gap-2">
+    <button onclick="showCelebrationAgain()" class="px-4 py-2.5 rounded-xl bg-amber-500/25 hover:bg-amber-500/35 border border-amber-400/30 font-bold text-sm">🎉 إعادة عرض الاحتفال</button>
+    <button onclick="endRoom()" class="px-4 py-2.5 rounded-xl bg-rose-500 hover:bg-rose-400 text-white font-black text-sm">إنهاء الغرفة</button>
+  </div></div>`);
+document.body.insertAdjacentHTML('beforeend',`<div id="archiveModal" class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm hidden items-center justify-center p-3 md:p-6">
+  <div class="glass-card w-full max-w-2xl rounded-3xl p-5 md:p-7 max-h-[90vh] overflow-y-auto">
+    <div class="flex items-center justify-between border-b border-white/15 pb-4 mb-4">
+      <h2 class="text-xl font-black text-amber-300"><i class="fa-solid fa-box-archive ml-2"></i> أرشيف الغرف</h2>
+      <button onclick="closeArchive()" class="w-10 h-10 rounded-xl bg-white/10 hover:bg-rose-500/30 flex items-center justify-center"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="flex gap-2 mb-4">
+      <input id="archiveCodeInput" type="text" inputmode="numeric" maxlength="4" placeholder="كود الغرفة" onkeydown="if(event.key==='Enter') enterRoomByCode()" class="flex-1 text-center tracking-[0.4em] text-xl font-black px-3 py-2.5 rounded-xl bg-slate-900 border border-white/15" />
+      <button onclick="enterRoomByCode()" class="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-sm">دخول بالكود</button>
+    </div>
+    <div id="archiveList" class="space-y-2"></div>
+  </div></div>`);
+ownerFix(document.body);
+// ================= نهاية التعديلات =================
     // Boot
     applyBrandingToDom();
     renderCurrentRoleView();
