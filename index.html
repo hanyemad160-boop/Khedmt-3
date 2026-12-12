@@ -2287,6 +2287,50 @@
       reader.readAsText(file, "utf-8");
       event.target.value = "";
       }
+        // ===== حفظ السؤال (تعديل كامل بدون اختيارات وهمية) =====
+    function saveManualQuestion() {
+      const text = (document.getElementById("qTextInput").value || "").trim();
+      if (!text) return showToast("اكتب نص السؤال أولاً");
+
+      const type = document.getElementById("qTypeInput").value;
+      let options, correct = Number(document.getElementById("qCorrectInput").value) || 0;
+
+      if (type === "tf") {
+        options = ["صح", "خطأ"];
+        correct = Math.min(1, correct);
+      } else {
+        const raw = [0, 1, 2, 3].map(i => document.getElementById("qOpt" + i).value.trim());
+        options = raw.filter(Boolean);
+        if (options.length < 2) return showToast("اكتب اختيارين على الأقل");
+        if (!raw[correct]) return showToast("الإجابة الصحيحة تشير إلى اختيار فارغ");
+        correct = raw.slice(0, correct).filter(Boolean).length;
+      }
+
+      const editId = document.getElementById("editQuestionId").value;
+      const qObj = {
+        id: editId || ("q_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6)),
+        type,
+        text,
+        options,
+        correct,
+        time: Math.max(5, Number(document.getElementById("qTimeInput").value) || 20),
+        difficulty: document.getElementById("qDifficultyInput").value || "متوسط",
+        verse: (document.getElementById("qVerseInput").value || "").trim(),
+        image: draftQuestionImg || ""
+      };
+
+      if (editId) {
+        const idx = state.questions.findIndex(item => item.id === editId);
+        if (idx !== -1) state.questions[idx] = qObj; else state.questions.push(qObj);
+      } else {
+        state.questions.push(qObj);
+      }
+
+      clearQuestionForm();
+      renderAdminQuestionsList();
+      persistState(true);
+      showToast("تم حفظ السؤال بنجاح");
+    }
     // Boot
     applyBrandingToDom();
     renderCurrentRoleView();
