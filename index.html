@@ -883,7 +883,7 @@
       const prevQuestions = JSON.parse(JSON.stringify(state.questions));
       const fresh = createInitialState(generateRoomPin());
       fresh.config = prevConfig;
-      fresh.questions = prevQuestions;
+            fresh.questions = [];
       state = fresh;
       subscribeToRoomTopic(state.roomPin);
       persistState(true);
