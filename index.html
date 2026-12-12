@@ -1812,7 +1812,7 @@
           <div class="p-3.5 rounded-2xl bg-black/30 border border-white/10 space-y-2">
             <div class="flex items-start justify-between gap-3">
               <div class="min-w-0">
-                <div class="text-xs text-amber-300 font-bold">#${idx + 1} • ${q.type === "tf" ? "صح/خطأ" : "اختيار من 4"} • ${q.time || 20} ث ${q.image ? "• صورة" : ""}</div>
+                <div class="text-xs text-amber-300 font-bold">#${idx + 1} • ${q.type === "tf" ? "صح/خطأ" : "اختيار من 4"} • ${q.time || 20} ث ${q.image ? "• صورة" : ""} ${q.needsReview ? "• ⚠ راجع الاختيارات والإجابة" : ""}</div>
                 <div class="font-extrabold text-sm">${q.text}</div>
               </div>
               <div class="flex gap-2 shrink-0">
