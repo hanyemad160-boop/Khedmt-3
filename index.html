@@ -2333,6 +2333,7 @@
       persistState(true);
       showToast("تم حفظ السؤال بنجاح");
     }
+        window.matchMedia("(orientation: portrait)").addEventListener("change", applyBrandingToDom);
     // Boot
     applyBrandingToDom();
     renderCurrentRoleView();
