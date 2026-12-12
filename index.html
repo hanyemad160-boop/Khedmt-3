@@ -2334,6 +2334,48 @@
       showToast("تم حفظ السؤال بنجاح");
     }
         window.matchMedia("(orientation: portrait)").addEventListener("change", applyBrandingToDom);
+        // ===== خانة صورة الخلفية بالطول =====
+    (function () {
+      if (document.querySelector('input[onchange*="bgPortrait"]')) return;
+      const saveBtn = document.querySelector('button[onclick="saveBrandingSettings()"]');
+      if (!saveBtn) return;
+      saveBtn.insertAdjacentHTML("beforebegin", `
+        <div class="p-3 rounded-2xl bg-slate-900/70 border border-white/10 space-y-2">
+          <div class="text-xs font-bold text-amber-300">صورة الخلفية بالطول (لتليفونات اللاعبين وأي جهاز واقف)</div>
+          <label class="block px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-center cursor-pointer">
+            رفع خلفية بالطول <input type="file" accept="image/*" onchange="handleAssetUpload(event, 'bgPortrait')" class="hidden" />
+          </label>
+          <button type="button" onclick="resetAsset('bgPortrait')" class="w-full py-1.5 rounded-xl bg-white/5 text-xs">إزالة صورة الطول</button>
+        </div>
+      `);
+    })();
+
+    async function handleAssetUpload(event, kind) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      try {
+        const maxW = kind === "bg" ? 1280 : (kind === "bgPortrait" ? 800 : 400);
+        const compressed = await compressImageFile(file, maxW, 0.72);
+        if (kind === "saint") state.config.saintImg = compressed;
+        if (kind === "bg") state.config.bgImg = compressed;
+        if (kind === "bgPortrait") state.config.bgPortraitImg = compressed;
+        if (kind === "logo") state.config.logoImg = compressed;
+        persistState(true);
+        showToast("تم تحديث الصورة وإرسالها للاعبين");
+      } catch (_) {
+        showToast("تعذر رفع الصورة");
+      }
+      event.target.value = "";
+    }
+
+    function resetAsset(kind) {
+      if (kind === "saint") state.config.saintImg = DEFAULT_ST_MINA_SVG;
+      if (kind === "bg") state.config.bgImg = DEFAULT_CHURCH_BG_URL;
+      if (kind === "bgPortrait") state.config.bgPortraitImg = "";
+      if (kind === "logo") state.config.logoImg = "";
+      persistState(true);
+      showToast("تمت الاستعادة");
+          }
     // Boot
     applyBrandingToDom();
     renderCurrentRoleView();
