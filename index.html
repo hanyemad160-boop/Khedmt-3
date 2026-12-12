@@ -848,7 +848,9 @@
       document.documentElement.style.setProperty("--font-scale", cfg.fontScale || 1);
       document.documentElement.style.setProperty("--bg-overlay-opacity", cfg.overlayOpacity ?? 0.78);
 
-      document.getElementById("churchBgLayer").style.backgroundImage = `url("${cfg.bgImg || DEFAULT_CHURCH_BG_URL}")`;
+            const isPortrait = window.matchMedia("(orientation: portrait)").matches;
+      const activeBg = (isPortrait && cfg.bgPortraitImg) ? cfg.bgPortraitImg : (cfg.bgImg || DEFAULT_CHURCH_BG_URL);
+      document.getElementById("churchBgLayer").style.backgroundImage = `url("${activeBg}")`;
       document.getElementById("headerSaintImg").src = cfg.saintImg || DEFAULT_ST_MINA_SVG;
       document.getElementById("leaderSaintImg").src = cfg.saintImg || DEFAULT_ST_MINA_SVG;
       document.getElementById("headerChurchName").textContent = cfg.churchName;
