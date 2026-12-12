@@ -2123,6 +2123,170 @@
       renderCurrentRoleView();
       showToast("تم الخروج");
     }
+        // ===== قراءة ملف الأسئلة JSON =====
+    const normKey = k => String(k).toLowerCase().replace(/[\s_\-ـ]/g, "").replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه");
+    const cl = x => String(x).trim().toLowerCase().replace(/\s+/g, " ");
+    const TRUE_W = ["true", "صح", "صحيح", "yes", "نعم"];
+    const FALSE_W = ["false", "خطا", "خطأ", "خاطئ", "غلط", "no", "لا"];
+    const QK = {
+      text: ["text", "question", "q", "title", "السؤال", "نص السؤال", "سؤال", "نص"],
+      opts: ["options", "choices", "answers", "alternatives", "الاختيارات", "الخيارات", "اختيارات", "خيارات", "الإجابات"],
+      correct: ["correct", "correctIndex", "correctAnswer", "correctOption", "answerIndex", "answer", "rightAnswer", "right", "solution", "الإجابة الصحيحة", "الإجابة", "الصحيحة"],
+      time: ["time", "duration", "seconds", "timer", "timeLimit", "الوقت", "المدة", "وقت"],
+      diff: ["difficulty", "level", "الصعوبة", "المستوى", "صعوبة"],
+      verse: ["verse", "reference", "ref", "source", "explanation", "note", "الشاهد", "الآية", "المرجع", "المعلومة"],
+      image: ["image", "img", "picture", "photo", "صورة", "الصورة"],
+      type: ["type", "kind", "نوع", "النوع"]
+    };
+    const OPT_GROUPS = [
+      ["a", "b", "c", "d"], ["option1", "option2", "option3", "option4"],
+      ["choice1", "choice2", "choice3", "choice4"], ["opt1", "opt2", "opt3", "opt4"],
+      ["answer1", "answer2", "answer3", "answer4"], ["اختيار1", "اختيار2", "اختيار3", "اختيار4"],
+      ["الاختيار1", "الاختيار2", "الاختيار3", "الاختيار4"], ["أ", "ب", "ج", "د"], ["1", "2", "3", "4"]
+    ];
+
+    function pick(item, cands) {
+      const map = {};
+      Object.keys(item).forEach(k => { map[normKey(k)] = k; });
+      for (const c of cands) {
+        const k = map[normKey(c)];
+        if (k !== undefined && item[k] !== undefined && item[k] !== null && item[k] !== "") return item[k];
+      }
+      return undefined;
+    }
+
+    function optToStr(o) {
+      return (o && typeof o === "object") ? String(o.text ?? o.label ?? o.title ?? o.value ?? o.name ?? "") : String(o ?? "");
+    }
+
+    function extractQuestionList(p) {
+      if (Array.isArray(p)) return p;
+      if (p && typeof p === "object") {
+        for (const k of ["questions", "data", "items", "quiz", "الأسئلة", "الاسئلة", "أسئلة"]) {
+          if (Array.isArray(p[k])) return p[k];
+        }
+        const v = Object.values(p);
+        if (v.length && v.every(x => x && typeof x === "object" && !Array.isArray(x))) return v;
+      }
+      return null;
+    }
+
+    function extractOptions(item) {
+      let o = pick(item, QK.opts);
+      if (typeof o === "string") o = o.split(/\r?\n|\|/).filter(s => s.trim());
+      else if (o && !Array.isArray(o) && typeof o === "object") o = Object.values(o);
+      if (Array.isArray(o) && o.length) return o.map(optToStr);
+      for (const g of OPT_GROUPS) {
+        const vals = g.map(k => pick(item, [k])).filter(v => v !== undefined);
+        if (vals.length >= 2) return vals.map(optToStr);
+      }
+      return [];
+    }
+
+    function detectOneBased(list) {
+      const nums = [];
+      list.forEach(it => {
+        if (it && typeof it === "object") {
+          const v = pick(it, QK.correct);
+          if (typeof v === "number" || /^\s*\d+\s*$/.test(String(v ?? "x"))) nums.push(Number(v));
+        }
+      });
+      return nums.length > 0 && Math.min(...nums) >= 1;
+    }
+
+    function resolveCorrect(raw, opts, oneBased) {
+      if (raw === undefined) return -1;
+      if (Array.isArray(raw)) raw = raw[0];
+      if (typeof raw === "boolean") return raw ? 0 : 1;
+      const n = opts.length;
+      if (typeof raw === "number" || /^\s*\d+\s*$/.test(String(raw))) {
+        const v = Number(raw), i = oneBased ? v - 1 : v;
+        if (i >= 0 && i < n) return i;
+        return (!oneBased && v === n) ? n - 1 : -1;
+      }
+      const s = cl(raw);
+      const idx = opts.findIndex(o => cl(o) === s);
+      if (idx >= 0) return idx;
+      if (TRUE_W.includes(s)) return 0;
+      if (FALSE_W.includes(s)) return 1;
+      const L = { a: 0, b: 1, c: 2, d: 3, "ا": 0, "أ": 0, "ب": 1, "ج": 2, "د": 3 };
+      const m = s.replace(/[\s\)\.]/g, "");
+      if (m.length === 1 && L[m] !== undefined && L[m] < n) return L[m];
+      return -1;
+    }
+
+    function normalizeQuestion(item, idx, oneBased) {
+      const it = (item && typeof item === "object") ? item : { text: String(item) };
+      const text = String(pick(it, QK.text) ?? ("سؤال " + (idx + 1))).trim();
+      let opts = extractOptions(it).map(s => s.trim());
+      const raw = pick(it, QK.correct);
+      const tnk = normKey(pick(it, QK.type) ?? "");
+      const tfLike = opts.length === 2 && opts.every(o => [...TRUE_W, ...FALSE_W].includes(cl(o)));
+      const isTf = /^(tf|truefalse|boolean|bool)$/.test(tnk) || tnk.includes("صح") || tfLike ||
+        (!opts.length && (typeof raw === "boolean" || TRUE_W.includes(cl(raw ?? "")) || FALSE_W.includes(cl(raw ?? ""))));
+      let needsReview = false, correct;
+
+      if (isTf) {
+        const base = opts.length === 2 ? opts : ["صح", "خطأ"];
+        const c = resolveCorrect(raw, base, oneBased);
+        if (c < 0) { needsReview = true; correct = 0; }
+        else correct = FALSE_W.includes(cl(base[c])) ? 1 : 0;
+        opts = ["صح", "خطأ"];
+      } else {
+        while (opts.length && !opts[opts.length - 1]) opts.pop();
+        const pre = /^\(?\s*(?:[A-Da-d]|[أبجد]|[1-4]|[١-٤])\s*[\)\.\-:：،]\s*/;
+        if (opts.length >= 2 && opts.every(o => pre.test(o))) opts = opts.map(o => o.replace(pre, "").trim());
+        opts = opts.slice(0, 4);
+        const c = resolveCorrect(raw, opts, oneBased);
+        if (opts.length < 2) {
+          needsReview = true;
+          while (opts.length < 4) opts.push("اختيار " + (opts.length + 1));
+        }
+        if (c < 0) { needsReview = true; correct = 0; }
+        else correct = c;
+      }
+
+      const dm = { easy: "سهل", medium: "متوسط", hard: "صعب" };
+      const d = String(pick(it, QK.diff) ?? "متوسط").trim();
+      const img = pick(it, QK.image);
+      const q = {
+        id: "q_json_" + Date.now() + "_" + idx + "_" + Math.random().toString(36).slice(2, 6),
+        type: isTf ? "tf" : "mcq",
+        text,
+        options: opts,
+        correct,
+        time: Math.min(180, Math.max(5, Number(pick(it, QK.time)) || 20)),
+        difficulty: dm[d.toLowerCase()] || d,
+        verse: String(pick(it, QK.verse) ?? "").trim(),
+        image: (typeof img === "string" && /^(data:image|https?:)/.test(img)) ? img : ""
+      };
+      if (needsReview) q.needsReview = true;
+      return q;
+    }
+
+    function handleJsonFileUpload(event) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = ev => {
+        try {
+          const parsed = JSON.parse(String(ev.target.result).replace(/^\uFEFF/, ""));
+          const list = extractQuestionList(parsed);
+          if (!list || !list.length) return showToast("ملف JSON يجب أن يحتوي على مصفوفة أسئلة");
+          const ob = detectOneBased(list);
+          const out = list.map((it, i) => normalizeQuestion(it, i, ob));
+          state.questions.push(...out);
+          renderAdminQuestionsList();
+          persistState(true);
+          const bad = out.filter(q => q.needsReview).length;
+          showToast(`تم استيراد ${out.length} سؤال` + (bad ? ` (${bad} تحتاج مراجعة ⚠)` : ""));
+        } catch (_) {
+          showToast("خطأ في صيغة ملف JSON");
+        }
+      };
+      reader.readAsText(file, "utf-8");
+      event.target.value = "";
+      }
     // Boot
     applyBrandingToDom();
     renderCurrentRoleView();
