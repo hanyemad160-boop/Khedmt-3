@@ -2654,6 +2654,123 @@
       }
       _origHandleIncoming(topic, msg);
     };
+        // ===== الخطوة 4: قائمة الـ 3 شرط + فصل هوية الغرفة عن الرئيسية =====
+    let hubPage = "home";
+
+    (function () {
+      const first = document.querySelector("header > div");
+      if (first && !document.getElementById("ownerMenuBtn")) {
+        first.insertAdjacentHTML("afterbegin", '<button id="ownerMenuBtn" onclick="toggleOwnerMenu(event)" class="hidden w-11 h-11 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-lg" title="القائمة"><i class="fa-solid fa-bars"></i></button>');
+      }
+      if (!document.getElementById("ownerMenu")) {
+        document.body.insertAdjacentHTML("beforeend", '<div id="ownerMenu" class="hidden fixed top-16 right-3 z-50 w-64 glass-card rounded-2xl p-2 space-y-1"></div>');
+      }
+    })();
+
+    function ownerMenuItems() {
+      const item = (icon, label, fn) => `<button type="button" onclick="${fn}; closeOwnerMenu()" class="w-full text-right px-3 py-2.5 rounded-xl hover:bg-white/10 text-sm font-bold flex items-center gap-2"><i class="fa-solid ${icon} w-5 text-amber-300"></i> ${label}</button>`;
+      if (ownerInHub()) {
+        return [
+          item("fa-house", "الصفحة الرئيسية", "setHubPage('home')"),
+          item("fa-palette", "هوية الصفحة الرئيسية", "setHubPage('identity')"),
+          item("fa-box-archive", "الغرف السابقة", "setHubPage('rooms')"),
+          item("fa-plus", "بداية غرفة جديدة", "startNewRoomFromHub()")
+        ].join("");
+      }
+      return [
+        item("fa-house", "الصفحة الرئيسية", "returnToHub()"),
+        item("fa-palette", "هوية الغرفة (الاسم والشعار والخلفية)", "openAdminModal('branding')"),
+        item("fa-circle-question", "الأسئلة", "openAdminModal('questions')"),
+        item("fa-clock", "الوقت والتشغيل الآلي", "openAdminModal('timing')"),
+        item("fa-users", "الفرق والنقاط والنسخ الاحتياطي", "openAdminModal('teams')"),
+        item("fa-copy", "نسخ كود الغرفة", "copyRoomCode()"),
+        item("fa-link", "نسخ رابط اللاعبين", "copyPlayerInviteLink()"),
+        item("fa-box-archive", "الغرف السابقة", "returnToHub(); setHubPage('rooms')"),
+        item("fa-plus", "غرفة جديدة", "startNewRoomFromHub()")
+      ].join("");
+    }
+
+    function toggleOwnerMenu(e) {
+      if (e) e.stopPropagation();
+      const m = document.getElementById("ownerMenu");
+      if (m.classList.contains("hidden")) {
+        m.innerHTML = ownerMenuItems();
+        m.classList.remove("hidden");
+      } else {
+        m.classList.add("hidden");
+      }
+    }
+
+    function closeOwnerMenu() {
+      const m = document.getElementById("ownerMenu");
+      if (m) m.classList.add("hidden");
+    }
+
+    document.addEventListener("click", e => {
+      const m = document.getElementById("ownerMenu");
+      if (m && !m.classList.contains("hidden") && !m.contains(e.target)) m.classList.add("hidden");
+    });
+
+    function setHubPage(p) {
+      hubPage = p;
+      applyHubPage();
+    }
+
+    function applyHubPage() {
+      const hubEl = document.getElementById("hubView");
+      if (!hubEl) return;
+      const kids = [...hubEl.children];
+      const hero = kids[0];
+      const identity = kids[1];
+      const rooms = document.getElementById("hubRoomsPanel");
+      if (hero) {
+        const row = hero.querySelector(".flex.flex-wrap.justify-center");
+        if (row) row.classList.add("hidden");
+        const sub = hero.querySelector("p");
+        if (sub) sub.classList.add("hidden");
+      }
+      if (identity && identity !== rooms) identity.classList.toggle("hidden", hubPage !== "identity");
+      if (rooms) rooms.classList.toggle("hidden", hubPage !== "rooms");
+    }
+
+    function startNewRoomFromHub() {
+      createNewRoomSession();
+      state.config = JSON.parse(JSON.stringify(createInitialState().config));
+      sessionStorage.setItem("marmina_owner_view", "room");
+      persistState(true);
+    }
+
+    const _origReturnToHub = returnToHub;
+    returnToHub = function () {
+      hubPage = "home";
+      _origReturnToHub();
+    };
+
+    const _origRenderHub3 = renderHubView;
+    renderHubView = function () {
+      _origRenderHub3();
+      applyHubPage();
+    };
+
+    function applyOwnerRoomTweaks() {
+      const ownerNow = isHostUrlRequested() && isHostAuthenticated();
+      const btn = document.getElementById("ownerMenuBtn");
+      if (btn) btn.classList.toggle("hidden", !ownerNow);
+      if (!ownerNow) closeOwnerMenu();
+      const adm = document.querySelector('#hostView button[onclick^="openAdminModal"]');
+      if (adm) adm.classList.add("hidden");
+      const nb = document.querySelector('button[onclick="createNewRoomSession()"]');
+      if (nb && nb.parentElement) nb.parentElement.classList.add("hidden");
+      const sl = document.getElementById("savedRoomsList");
+      if (sl && sl.parentElement) sl.parentElement.classList.add("hidden");
+    }
+
+    const _origRoleView2 = renderCurrentRoleView;
+    renderCurrentRoleView = function () {
+      _origRoleView2();
+      applyOwnerRoomTweaks();
+    };
+    applyOwnerRoomTweaks();
     // Boot
     applyBrandingToDom();
     renderCurrentRoleView();
