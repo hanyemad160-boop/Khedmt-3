@@ -3285,6 +3285,93 @@
 
     applyBrandingToDom();
     renderCurrentRoleView();
+        // ===== الخطوة 8: منع الدخول المزدوج بنبضة حياة (نفس الجهاز، تابين) =====
+    const TAB_ID = (() => {
+      let t = sessionStorage.getItem("marmina_tab_id");
+      if (!t) {
+        t = "tab_" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+        sessionStorage.setItem("marmina_tab_id", t);
+      }
+      return t;
+    })();
+    const ALIVE_MS = 15000;
+    TXT.active = "فريقك مفتوح الآن على شاشة أخرى، انتظر ثواني ثم حاول مرة أخرى";
+
+    // اللاعب: دخول مع رقم التاب
+    submitJoinRequest = function () {
+      const code = (document.getElementById("joinRoomCode").value || "").trim();
+      const name = (document.getElementById("joinTeamName").value || "").trim();
+      if (code.length !== 4) return showToast("أدخل كود الغرفة المكون من 4 أرقام");
+      if (!name) return showToast("اكتب اسم الفريق");
+      const arch = savedRooms.find(r => String(r.roomPin).trim() === code);
+      if (arch && arch.ended) return showToast("هذه الغرفة تم إنهاؤها");
+      if (!mqttClient || !mqttClient.connected) return showToast("لا يوجد اتصال الآن، حاول مرة أخرى");
+
+      const id = stableId(code, DEVICE_ID, "x");
+      myTeamId = id;
+      seenIn = false;
+      sessionStorage.setItem("marmina_team_id", id);
+      sessionStorage.setItem("marmina_team_name", name);
+      sessionStorage.setItem("marmina_team_avatar", selectedAvatar);
+      sessionStorage.setItem("marmina_leader_room_pin", code);
+      subscribeToRoomTopic(code);
+      publishToHost({ type: "INSTANT_JOIN", roomPin: code, id, deviceId: DEVICE_ID, tabId: TAB_ID, name, avatar: selectedAvatar });
+      renderLeaderView();
+    };
+
+    // الـ Owner: قبول أو رفض الدخول
+    hostJoin7 = function (m) {
+      if (!isHostAuthenticated()) return;
+      if (String(m.roomPin).trim() !== String(state.roomPin).trim()) return;
+      const nm = String(m.name || "").trim();
+      const av = m.avatar || "✝️";
+      const rej = r => {
+        if (mqttClient && mqttClient.connected) {
+          mqttClient.publish(`marmina/frafra/${String(m.roomPin).trim()}/reject`, JSON.stringify({ type: "TEAM_REMOVED", id: m.id, tabId: m.tabId, reason: r }));
+        }
+      };
+      const mine =
+        state.teams.find(x => x.deviceId && x.deviceId === m.deviceId) ||
+        state.teams.find(x => !x.deviceId && normName(x.name) === normName(nm) && x.avatar === av);
+
+      // نفس الفريق شغال الآن على تاب/شاشة تانية
+      if (mine && mine.tabId && mine.tabId !== m.tabId && Date.now() - (mine.lastSeen || 0) < ALIVE_MS) return rej("active");
+
+      const others = state.teams.filter(x => x !== mine);
+      const reason = others.some(x => normName(x.name) === normName(nm)) ? "name"
+        : others.some(x => x.avatar === av) ? "avatar" : "";
+      if (reason) return rej(reason);
+
+      if (mine) {
+        Object.assign(mine, { name: nm, avatar: av, id: m.id, deviceId: m.deviceId, tabId: m.tabId, lastSeen: Date.now() });
+      } else {
+        state.teams.push({ id: m.id, deviceId: m.deviceId, tabId: m.tabId, lastSeen: Date.now(), name: nm, avatar: av, score: 0, lastAnswer: null, lastTimeSec: null, lastPoints: 0 });
+        playTone(["C5", "E5", "G5"]);
+      }
+      persistState(true);
+    };
+
+    // النبضة + تجاهل رفض موجه لتاب آخر
+    const _in8 = handleIncomingMessage;
+    handleIncomingMessage = function (t, m) {
+      if (m && m.type === "BEAT") {
+        if (isHostAuthenticated() && String(m.roomPin).trim() === String(state.roomPin).trim()) {
+          const tm = state.teams.find(x => x.deviceId === m.deviceId && x.tabId === m.tabId);
+          if (tm) tm.lastSeen = Date.now();
+        }
+        return;
+      }
+      if (m && m.type === "TEAM_REMOVED" && m.tabId && m.tabId !== TAB_ID) return;
+      _in8(t, m);
+    };
+
+    setInterval(() => {
+      if (isHostAuthenticated()) return;
+      const pin = sessionStorage.getItem("marmina_leader_room_pin");
+      const id = sessionStorage.getItem("marmina_team_id");
+      if (!pin || !id) return;
+      publishToHost({ type: "BEAT", roomPin: pin, id, deviceId: DEVICE_ID, tabId: TAB_ID });
+    }, 5000);
     // Boot
     applyBrandingToDom();
     renderCurrentRoleView();
