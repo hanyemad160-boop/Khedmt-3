@@ -3186,6 +3186,105 @@
 
     applyBrandingToDom();
     renderCurrentRoleView();
+        // ===== الخطوة 7: هوية الفريق بالجهاز + منع تكرار الاسم/الرمز + تعتيم الرئيسية =====
+    const DEVICE_ID = (() => {
+      let d = localStorage.getItem("marmina_device_id");
+      if (!d) {
+        d = "dev_" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+        try { localStorage.setItem("marmina_device_id", d); } catch (_) {}
+      }
+      return d;
+    })();
+
+    // اللاعب: دخول بهوية الجهاز، والرفض يجي من الـ Owner
+    submitJoinRequest = function () {
+      const code = (document.getElementById("joinRoomCode").value || "").trim();
+      const name = (document.getElementById("joinTeamName").value || "").trim();
+      if (code.length !== 4) return showToast("أدخل كود الغرفة المكون من 4 أرقام");
+      if (!name) return showToast("اكتب اسم الفريق");
+      const arch = savedRooms.find(r => String(r.roomPin).trim() === code);
+      if (arch && arch.ended) return showToast("هذه الغرفة تم إنهاؤها");
+      if (!mqttClient || !mqttClient.connected) return showToast("لا يوجد اتصال الآن، حاول مرة أخرى");
+
+      const id = stableId(code, DEVICE_ID, "x");
+      myTeamId = id;
+      seenIn = false;
+      sessionStorage.setItem("marmina_team_id", id);
+      sessionStorage.setItem("marmina_team_name", name);
+      sessionStorage.setItem("marmina_team_avatar", selectedAvatar);
+      sessionStorage.setItem("marmina_leader_room_pin", code);
+      subscribeToRoomTopic(code);
+      publishToHost({ type: "INSTANT_JOIN", roomPin: code, id, deviceId: DEVICE_ID, name, avatar: selectedAvatar });
+      renderLeaderView();
+    };
+
+    // الـ Owner: قبول أو رفض الدخول
+    function hostJoin7(m) {
+      if (!isHostAuthenticated()) return;
+      if (String(m.roomPin).trim() !== String(state.roomPin).trim()) return;
+      const nm = String(m.name || "").trim();
+      const av = m.avatar || "✝️";
+      const mine =
+        state.teams.find(x => x.deviceId && x.deviceId === m.deviceId) ||
+        state.teams.find(x => x.id === m.id) ||
+        state.teams.find(x => !x.deviceId && normName(x.name) === normName(nm) && x.avatar === av);
+      const others = state.teams.filter(x => x !== mine);
+      const reason = others.some(x => normName(x.name) === normName(nm)) ? "name"
+        : others.some(x => x.avatar === av) ? "avatar" : "";
+      if (reason) {
+        if (mqttClient && mqttClient.connected) {
+          mqttClient.publish(`marmina/frafra/${String(m.roomPin).trim()}/reject`, JSON.stringify({ type: "TEAM_REMOVED", id: m.id, reason }));
+        }
+        return;
+      }
+      if (mine) {
+        mine.name = nm; mine.avatar = av; mine.id = m.id; mine.deviceId = m.deviceId;
+      } else {
+        state.teams.push({ id: m.id, deviceId: m.deviceId, name: nm, avatar: av, score: 0, lastAnswer: null, lastTimeSec: null, lastPoints: 0 });
+        playTone(["C5", "E5", "G5"]);
+      }
+      persistState(true);
+    }
+    const _in7 = handleIncomingMessage;
+    handleIncomingMessage = function (t, m) {
+      if (m && m.type === "INSTANT_JOIN") { hostJoin7(m); return; }
+      _in7(t, m);
+    };
+
+    // ---- تعتيم/تفتيح خلفية الصفحة الرئيسية ----
+    const _brand7 = brandCfg;
+    brandCfg = function () {
+      const c = _brand7();
+      const hubMode = isHostUrlRequested() ? (!isHostAuthenticated() || ownerInHub()) : !playerJoinedRoom();
+      return hubMode ? { ...c, overlayOpacity: hub.overlayOpacity ?? 0.78 } : c;
+    };
+    function hubDimLive(v) {
+      document.documentElement.style.setProperty("--bg-overlay-opacity", v);
+      document.getElementById("hubDimVal").textContent = Math.round(v * 100) + "%";
+    }
+    function hubDimSave(v) { hub.overlayOpacity = Number(v); persistHub(); }
+    const _rhv7 = renderHubView;
+    renderHubView = function () {
+      _rhv7();
+      const panel = document.getElementById("hubIdentityPanel");
+      if (panel && !document.getElementById("hubDimBox")) {
+        const btn = panel.querySelector('button[onclick="saveHubName()"]');
+        if (btn) btn.insertAdjacentHTML("beforebegin", `
+          <div id="hubDimBox">
+            <label class="block text-xs font-bold mb-1">تعتيم الخلفية: <span id="hubDimVal"></span></label>
+            <input id="hubDimInput" type="range" min="0.2" max="0.95" step="0.02" class="w-full" oninput="hubDimLive(this.value)" onchange="hubDimSave(this.value)" />
+          </div>`);
+      }
+      const inp = document.getElementById("hubDimInput");
+      if (inp) {
+        const v = hub.overlayOpacity ?? 0.78;
+        inp.value = v;
+        document.getElementById("hubDimVal").textContent = Math.round(v * 100) + "%";
+      }
+    };
+
+    applyBrandingToDom();
+    renderCurrentRoleView();
     // Boot
     applyBrandingToDom();
     renderCurrentRoleView();
