@@ -3033,6 +3033,159 @@
     // إعادة التشغيل بعد التعديلات
     applyBrandingToDom();
     renderCurrentRoleView();
+        // ===== الخطوة 6: فريق ثابت + منع التكرار + إخراج فريق + فصل هوية الرئيسية عن الغرفة =====
+    let seenIn = false;
+    const _e = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    const normName = n => String(n || "").trim().toLowerCase().replace(/\s+/g, " ");
+    const stableId = (code, name, avatar) => {
+      const s = `${code}|${normName(name)}|${avatar}`;
+      let h = 5381;
+      for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+      return "team_" + h.toString(36);
+    };
+    const TXT = {
+      name: "هذا الاسم مستخدم بالفعل في الغرفة، اختر اسماً مختلفاً",
+      avatar: "هذا الرمز مختار لفريق آخر، اختر رمزاً مختلفاً",
+      kicked: "تم إخراجك من الغرفة"
+    };
+    function teamConflict(teams, id, name, avatar) {
+      const n = normName(name);
+      for (const t of teams) {
+        if (t.id === id) continue;
+        const sameName = normName(t.name) === n;
+        const sameAv = t.avatar === avatar;
+        if (sameName && sameAv) continue; // نفس الفريق القديم
+        if (sameName) return "name";
+        if (sameAv) return "avatar";
+      }
+      return "";
+    }
+
+    function leaveLocal(msg) {
+      ["marmina_team_id", "marmina_team_name", "marmina_team_avatar", "marmina_leader_room_pin"].forEach(k => sessionStorage.removeItem(k));
+      state.teams = state.teams.filter(t => t.id !== myTeamId);
+      myTeamId = "";
+      seenIn = false;
+      mySubmittedRoundToken = "";
+      applyBrandingToDom();
+      renderCurrentRoleView();
+      showToast(msg);
+    }
+
+    // ---- دخول القائد: نفس الكود + الاسم + الرمز = نفس الفريق ----
+    const _join6 = submitJoinRequest;
+    submitJoinRequest = function () {
+      const code = (document.getElementById("joinRoomCode").value || "").trim();
+      const name = (document.getElementById("joinTeamName").value || "").trim();
+      if (code.length === 4 && name) {
+        const id = stableId(code, name, selectedAvatar);
+        if (String(state.roomPin) === code && !isHostAuthenticated()) {
+          const c = teamConflict(state.teams, id, name, selectedAvatar);
+          if (c) return showToast(TXT[c]);
+        }
+        myTeamId = id;
+        seenIn = false;
+      }
+      _join6();
+    };
+
+    // ---- معالجة الرسائل: رفض التكرار + الإخراج ----
+    const _in6 = handleIncomingMessage;
+    handleIncomingMessage = function (t, m) {
+      if (m && m.type === "TEAM_REMOVED") {
+        if (!isHostAuthenticated() && myTeamId && m.id === myTeamId) leaveLocal(TXT[m.reason] || TXT.kicked);
+        return;
+      }
+      if (m && m.type === "INSTANT_JOIN" && isHostAuthenticated() && String(m.roomPin).trim() === String(state.roomPin).trim()) {
+        const same = state.teams.find(x => x.id !== m.id && normName(x.name) === normName(m.name) && x.avatar === (m.avatar || "✝️"));
+        if (same) same.id = m.id; // ربط الفريق القديم بالحساب الثابت مع الحفاظ على نقاطه
+        const c = teamConflict(state.teams, m.id, m.name || "", m.avatar || "✝️");
+        if (c) {
+          if (mqttClient && mqttClient.connected) {
+            mqttClient.publish(`marmina/frafra/${String(m.roomPin).trim()}/reject`, JSON.stringify({ type: "TEAM_REMOVED", id: m.id, reason: c }));
+          }
+          return;
+        }
+      }
+      if (m && m.type === "STATE_SYNC" && m.state && !isHostAuthenticated() && myTeamId &&
+          String(m.state.roomPin) === String(sessionStorage.getItem("marmina_leader_room_pin"))) {
+        const present = (m.state.teams || []).some(x => x.id === myTeamId);
+        if (present) seenIn = true;
+        else if (seenIn) { leaveLocal(TXT.kicked); return; }
+      }
+      _in6(t, m);
+    };
+
+    // ---- إخراج فريق من الغرفة (زر بجانب كل فريق عند Owner) ----
+    function kickTeam(id) {
+      const t = state.teams.find(x => x.id === id);
+      if (!t) return;
+      if (!confirm("إخراج الفريق «" + t.name + "» من الغرفة؟")) return;
+      if (mqttClient && mqttClient.connected) {
+        mqttClient.publish(`marmina/frafra/${state.roomPin}/reject`, JSON.stringify({ type: "TEAM_REMOVED", id, reason: "kicked" }));
+      }
+      removeTeam(id);
+      showToast("تم إخراج الفريق");
+    }
+
+    const _rhv6 = renderHostView;
+    renderHostView = function () {
+      _rhv6();
+      const g = document.getElementById("hostTeamsGrid");
+      const sorted = getSortedTeams();
+      if (!g || !sorted.length) return;
+      g.innerHTML = sorted.map((t, i) => `
+        <div class="p-3.5 rounded-2xl bg-black/30 border border-white/10 flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <div class="text-xs text-slate-400">#${i + 1}</div>
+            <div class="font-extrabold truncate">${_e(t.avatar || "✝️")} ${_e(t.name)}</div>
+          </div>
+          <div class="flex items-center gap-2">
+            <div class="text-xl font-black text-amber-400">${t.score || 0}</div>
+            <button type="button" onclick="kickTeam('${t.id}')" title="إخراج من الغرفة" class="w-8 h-8 rounded-lg bg-rose-500/25 hover:bg-rose-500/40 text-rose-200"><i class="fa-solid fa-user-xmark"></i></button>
+          </div>
+        </div>`).join("");
+    };
+
+    // ---- فصل هوية الصفحة الرئيسية تماماً عن هوية الغرفة ----
+    brandCfg = function () {
+      const base = createInitialState().config;
+      const hubCfg = {
+        ...base,
+        churchName: hub.churchName,
+        logoImg: hub.logoImg || "",
+        bgImg: hub.bgImg || DEFAULT_CHURCH_BG_URL,
+        bgPortraitImg: hub.bgPortraitImg || "",
+        quizTitle: "المسابقات الكنسية التفاعلية",
+        verse: ""
+      };
+      if (isHostUrlRequested()) {
+        if (!isHostAuthenticated() || ownerInHub()) return hubCfg;
+        return state.config;
+      }
+      if (playerJoinedRoom()) return state.config;
+      return { ...hubCfg, quizTitle: "" };
+    };
+
+    // الخروج: يرجع للرئيسية فوراً بدون ريفرش
+    const _exit6 = confirmExit;
+    confirmExit = function () {
+      const wasHost = isHostAuthenticated();
+      _exit6();
+      if (!wasHost) {
+        if (mqttClient && mqttClient.connected && subscribedPin) {
+          try { mqttClient.unsubscribe(`marmina/frafra/${subscribedPin}/#`); } catch (_) {}
+        }
+        subscribedPin = "";
+        seenIn = false;
+        state = createInitialState();
+      }
+      applyBrandingToDom();
+      renderCurrentRoleView();
+    };
+
+    applyBrandingToDom();
+    renderCurrentRoleView();
     // Boot
     applyBrandingToDom();
     renderCurrentRoleView();
