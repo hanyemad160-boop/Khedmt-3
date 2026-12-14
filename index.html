@@ -2572,6 +2572,88 @@
         b.insertAdjacentHTML("beforebegin", '<button id="backToHubBtn" onclick="returnToHub()" class="px-3.5 py-2 rounded-xl bg-amber-500/25 hover:bg-amber-500/35 text-amber-100 border border-amber-400/30 text-xs font-bold"><i class="fa-solid fa-house ml-1"></i> الصفحة الرئيسية</button>');
       }
     })();
+        // ===== الخطوة 3: شاشة اللاعبين مربوطة بالصفحة الرئيسية =====
+    function publishHub() {
+      if (!mqttClient || !mqttClient.connected || !isHostAuthenticated()) return;
+      mqttClient.publish("marmina/frafra/hub", JSON.stringify({ type: "HUB_SYNC", hub }), { retain: true });
+    }
+
+    const _origPersistHub = persistHub;
+    persistHub = function () {
+      _origPersistHub();
+      publishHub();
+    };
+
+    const _origVerifyPin = verifyHostPin;
+    verifyHostPin = function () {
+      _origVerifyPin();
+      if (isHostAuthenticated()) publishHub();
+    };
+
+    const _origInitMqtt = initMqtt;
+    initMqtt = function () {
+      _origInitMqtt();
+      if (mqttClient) {
+        mqttClient.on("connect", () => {
+          mqttClient.subscribe("marmina/frafra/hub");
+          publishHub();
+        });
+      }
+    };
+
+    function playerJoinedRoom() {
+      const pin = sessionStorage.getItem("marmina_leader_room_pin");
+      return Boolean(pin && myTeamId && sessionStorage.getItem("marmina_team_name") && String(state.roomPin) === String(pin));
+    }
+
+    function brandCfg() {
+      const hubCfg = { ...state.config, churchName: hub.churchName, logoImg: hub.logoImg, bgImg: hub.bgImg, bgPortraitImg: hub.bgPortraitImg };
+      if (isHostUrlRequested()) {
+        if (!isHostAuthenticated() || ownerInHub()) return { ...hubCfg, quizTitle: "المسابقات الكنسية التفاعلية" };
+        return state.config;
+      }
+      if (playerJoinedRoom()) return state.config;
+      return { ...hubCfg, quizTitle: "", verse: "" };
+    }
+
+    function playerBackToHome() {
+      ["marmina_team_id", "marmina_team_name", "marmina_team_avatar", "marmina_leader_room_pin"].forEach(k => sessionStorage.removeItem(k));
+      myTeamId = "";
+      mySubmittedRoundToken = "";
+      lastCelebratedToken = "";
+      if (mqttClient && mqttClient.connected && subscribedPin) {
+        try { mqttClient.unsubscribe(`marmina/frafra/${subscribedPin}/#`); } catch (_) {}
+      }
+      subscribedPin = "";
+      state = createInitialState();
+      const codeEl = document.getElementById("joinRoomCode");
+      const nameEl = document.getElementById("joinTeamName");
+      if (codeEl) codeEl.value = "";
+      if (nameEl) nameEl.value = "";
+      applyBrandingToDom();
+      renderCurrentRoleView();
+      showToast("انتهت المسابقة، شكراً لمشاركتكم");
+    }
+
+    const _origHandleIncoming = handleIncomingMessage;
+    handleIncomingMessage = function (topic, msg) {
+      if (msg && msg.type === "HUB_SYNC" && msg.hub) {
+        if (!isHostAuthenticated()) {
+          hub = { ...hub, ...msg.hub };
+          try { localStorage.setItem(HUB_KEY, JSON.stringify(hub)); } catch (_) {}
+          applyBrandingToDom();
+        }
+        return;
+      }
+      if (msg && msg.type === "STATE_SYNC" && msg.state && !isHostAuthenticated()) {
+        const jp = sessionStorage.getItem("marmina_leader_room_pin");
+        if (jp && String(msg.state.roomPin) === String(jp) && msg.state.ended) {
+          playerBackToHome();
+          return;
+        }
+      }
+      _origHandleIncoming(topic, msg);
+    };
     // Boot
     applyBrandingToDom();
     renderCurrentRoleView();
