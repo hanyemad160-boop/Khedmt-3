@@ -2771,6 +2771,268 @@
       applyOwnerRoomTweaks();
     };
     applyOwnerRoomTweaks();
+        // ===== الخطوة 5: لوجو أساسي + صفحة رئيسية قابلة للتعديل + ربط لحظي =====
+    let hubEdit = false;
+    const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    if (!Array.isArray(hub.blocks)) {
+      hub.blocks = [{ id: "b_default", type: "verse", text: "«فَإِنَّ حَيْثُمَا اجْتَمَعَ اثْنَانِ أَوْ ثَلاَثَةٌ بِاسْمِي، فَهُنَاكَ أَكُونُ فِي وَسَطِهِمْ»", size: 1.5 }];
+    }
+
+    // اللوجو يحل محل أفاتار القديس
+    applyBrandingToDom = function () {
+      const cfg = brandCfg();
+      document.body.className = cfg.theme || "theme-purple";
+      const rs = document.documentElement.style;
+      rs.setProperty("--accent-gold", cfg.accentGold || "#f59e0b");
+      rs.setProperty("--accent-main", cfg.accentMain || "#8b5cf6");
+      rs.setProperty("--font-scale", cfg.fontScale || 1);
+      rs.setProperty("--bg-overlay-opacity", cfg.overlayOpacity ?? 0.78);
+      const isPortrait = window.matchMedia("(orientation: portrait)").matches;
+      const activeBg = (isPortrait && cfg.bgPortraitImg) ? cfg.bgPortraitImg : (cfg.bgImg || DEFAULT_CHURCH_BG_URL);
+      document.getElementById("churchBgLayer").style.backgroundImage = `url("${activeBg}")`;
+      const saint = cfg.saintImg || DEFAULT_ST_MINA_SVG;
+      const hasLogo = Boolean(cfg.logoImg);
+      const hs = document.getElementById("headerSaintImg");
+      hs.src = saint;
+      hs.classList.toggle("hidden", hasLogo);
+      document.getElementById("leaderSaintImg").src = cfg.logoImg || saint;
+      document.getElementById("headerChurchName").textContent = cfg.churchName;
+      document.getElementById("headerQuizTitle").textContent = cfg.quizTitle;
+      document.getElementById("leaderVerseText").textContent = cfg.verse;
+      const logoEl = document.getElementById("headerLogoImg");
+      if (hasLogo) {
+        logoEl.src = cfg.logoImg;
+        logoEl.className = "w-11 h-11 rounded-full object-contain bg-white p-1 border-2 border-amber-400 shadow";
+      } else {
+        logoEl.classList.add("hidden");
+      }
+    };
+
+    // ---- محتوى الصفحة الرئيسية ----
+    const blkDefault = b => b.size || (b.type === "image" ? 60 : b.type === "verse" ? 1.5 : 1.25);
+
+    function hubBlocksHtml() {
+      return (hub.blocks || []).map(b => {
+        if (b.type === "image") return b.src ? `<img src="${b.src}" style="width:${blkDefault(b)}%" class="block mx-auto rounded-2xl object-contain" />` : "";
+        const fs = `font-size:${blkDefault(b)}rem;white-space:pre-wrap`;
+        if (b.type === "verse") return `<div class="mx-auto max-w-3xl rounded-2xl border border-amber-400/40 bg-amber-500/10 p-4 text-center font-bold text-amber-200 leading-loose" style="${fs}">${esc(b.text)}</div>`;
+        return `<p class="text-center font-bold leading-loose" style="${fs}">${esc(b.text)}</p>`;
+      }).join("");
+    }
+
+    function hubEditorHtml() {
+      const lbl = { text: "نص", verse: "آية / شاهد", image: "صورة" };
+      const btn = "px-3 py-2 rounded-xl text-xs font-bold ";
+      const items = (hub.blocks || []).map(b => {
+        const img = b.type === "image";
+        const [mn, mx, st] = img ? [20, 100, 5] : [0.8, 4, 0.1];
+        const body = img
+          ? `${b.src ? `<img src="${b.src}" class="max-h-28 rounded-xl mb-2" />` : ""}<label class="${btn}bg-white/10 hover:bg-white/20 cursor-pointer inline-block">رفع / تغيير الصورة<input type="file" accept="image/*" class="hidden" onchange="hubBlockImage(event,'${b.id}')" /></label>`
+          : `<textarea rows="3" onchange="hubBlockSet('${b.id}','text',this.value)" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/15 text-sm">${esc(b.text)}</textarea>`;
+        return `<div class="p-3 rounded-2xl bg-black/30 border border-white/10 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-amber-300">${lbl[b.type] || ""}</span>
+            <div class="flex gap-1">
+              <button type="button" onclick="hubMove('${b.id}',-1)" class="${btn}bg-white/10">▲</button>
+              <button type="button" onclick="hubMove('${b.id}',1)" class="${btn}bg-white/10">▼</button>
+              <button type="button" onclick="hubDel('${b.id}')" class="${btn}bg-rose-500/25 text-rose-200">حذف</button>
+            </div>
+          </div>
+          ${body}
+          <div class="flex items-center gap-2 text-xs"><span>${img ? "العرض %" : "حجم الخط"}</span>
+            <input type="range" min="${mn}" max="${mx}" step="${st}" value="${blkDefault(b)}" class="flex-1" oninput="this.nextElementSibling.textContent=this.value" onchange="hubBlockSet('${b.id}','size',Number(this.value))" />
+            <span class="w-10 text-center">${blkDefault(b)}</span></div>
+        </div>`;
+      }).join("");
+      return `<div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-base font-extrabold text-amber-300"><i class="fa-solid fa-pen ml-1"></i> محتوى الصفحة الرئيسية</h3>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" onclick="hubAddBlock('text')" class="${btn}bg-emerald-500/25 text-emerald-200">+ نص</button>
+            <button type="button" onclick="hubAddBlock('verse')" class="${btn}bg-emerald-500/25 text-emerald-200">+ آية</button>
+            <button type="button" onclick="hubAddBlock('image')" class="${btn}bg-emerald-500/25 text-emerald-200">+ صورة</button>
+            <button type="button" onclick="toggleHubEdit()" class="${btn}bg-amber-500 text-slate-950">إنهاء التعديل</button>
+          </div></div>${items || '<div class="text-sm text-slate-400">لا يوجد محتوى، أضف نصاً أو آية أو صورة.</div>'}`;
+    }
+
+    function hubAddBlock(type) {
+      hub.blocks.push({ id: "b_" + Date.now() + Math.random().toString(36).slice(2, 5), type, text: "", src: "", size: blkDefault({ type }) });
+      persistHub();
+    }
+    function hubBlockSet(id, k, v) { const b = hub.blocks.find(x => x.id === id); if (b) { b[k] = v; persistHub(); } }
+    function hubDel(id) { hub.blocks = hub.blocks.filter(x => x.id !== id); persistHub(); }
+    function hubMove(id, d) {
+      const i = hub.blocks.findIndex(x => x.id === id), j = i + d;
+      if (i < 0 || j < 0 || j >= hub.blocks.length) return;
+      [hub.blocks[i], hub.blocks[j]] = [hub.blocks[j], hub.blocks[i]];
+      persistHub();
+    }
+    async function hubBlockImage(ev, id) {
+      const f = ev.target.files?.[0];
+      if (!f) return;
+      try { const b = hub.blocks.find(x => x.id === id); b.src = await compressImageFile(f, 900, 0.7); persistHub(); }
+      catch (_) { showToast("تعذر رفع الصورة"); }
+      ev.target.value = "";
+    }
+
+    hubUpload = async function (event, kind) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      try {
+        const img = await compressImageFile(file, kind === "bg" ? 1000 : (kind === "bgPortrait" ? 700 : 300), 0.62);
+        if (kind === "logo") hub.logoImg = img;
+        if (kind === "bg") hub.bgImg = img;
+        if (kind === "bgPortrait") hub.bgPortraitImg = img;
+        persistHub();
+        showToast("تم تحديث الصورة");
+      } catch (_) { showToast("تعذر رفع الصورة"); }
+      event.target.value = "";
+    };
+
+    // ---- بناء عناصر الصفحة الرئيسية ----
+    function ensureHubExtras() {
+      const hv = ensureHubView();
+      if (document.getElementById("hubBlocksView")) return;
+      const identity = hv.children[1];
+      identity.id = "hubIdentityPanel";
+      hv.querySelector(".flex.flex-wrap.justify-center").insertAdjacentHTML("beforeend",
+        '<button id="hubRoomsBtn" onclick="setHubPage(\'rooms\')" class="px-6 py-3 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/15 font-black text-base"><i class="fa-solid fa-box-archive ml-1"></i> الغرف السابقة</button>');
+      hv.insertAdjacentHTML("beforeend", `
+        <div id="hubBlocksView" class="glass-card rounded-3xl p-6 space-y-4"></div>
+        <div id="hubBlocksEditor" class="glass-card rounded-3xl p-5 space-y-3"></div>
+        <div id="hubRoomsPanel" class="glass-card rounded-3xl p-5 space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-base font-extrabold text-amber-300"><i class="fa-solid fa-box-archive ml-1"></i> الغرف السابقة</h3>
+            <button type="button" onclick="setHubPage('home')" class="px-3 py-2 rounded-xl bg-white/10 text-xs font-bold">رجوع للرئيسية</button>
+          </div>
+          <div id="hubRoomsList" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+        </div>`);
+      hv.appendChild(identity);
+    }
+
+    function renderHubRooms() {
+      renderSavedRoomsArchive();
+      const l = document.getElementById("hubRoomsList");
+      if (l) l.innerHTML = document.getElementById("savedRoomsList").innerHTML;
+    }
+
+    renderHubView = function () {
+      ensureHubExtras();
+      document.getElementById("hubChurchTitle").textContent = hub.churchName;
+      const logo = document.getElementById("hubLogoPreview");
+      if (hub.logoImg) { logo.src = hub.logoImg; logo.classList.remove("hidden"); } else { logo.classList.add("hidden"); }
+      const inp = document.getElementById("hubNameInput");
+      if (document.activeElement !== inp) inp.value = hub.churchName;
+      document.getElementById("hubBlocksView").innerHTML = hubBlocksHtml();
+      document.getElementById("hubBlocksEditor").innerHTML = hubEdit ? hubEditorHtml() : "";
+      if (hubPage === "rooms") renderHubRooms();
+      applyHubPage();
+    };
+
+    applyHubPage = function () {
+      const g = id => document.getElementById(id);
+      if (!g("hubBlocksView")) return;
+      const home = hubPage === "home";
+      const hero = g("hubView").children[0];
+      hero.querySelector("p")?.classList.add("hidden");
+      hero.querySelector(".flex.flex-wrap.justify-center").classList.toggle("hidden", !home);
+      g("hubBlocksView").classList.toggle("hidden", !home || !(hub.blocks || []).some(b => b.text || b.src));
+      g("hubBlocksEditor").classList.toggle("hidden", !(home && hubEdit));
+      g("hubIdentityPanel").classList.toggle("hidden", !(home && hubEdit));
+      g("hubRoomsPanel").classList.toggle("hidden", hubPage !== "rooms");
+    };
+
+    setHubPage = function (p) {
+      hubPage = p;
+      hubEdit = false;
+      if (!ownerInHub()) sessionStorage.setItem("marmina_owner_view", "hub");
+      renderCurrentRoleView();
+    };
+
+    function toggleHubEdit() {
+      sessionStorage.setItem("marmina_owner_view", "hub");
+      hubPage = "home";
+      hubEdit = !hubEdit;
+      renderCurrentRoleView();
+      applyBrandingToDom();
+    }
+
+    const _ret5 = returnToHub;
+    returnToHub = function () { hubEdit = false; _ret5(); };
+    const _exit5 = confirmExit;
+    confirmExit = function () { hubEdit = false; _exit5(); };
+
+    const _reenter5 = reenterSavedRoom;
+    reenterSavedRoom = function (i) {
+      _reenter5(i);
+      hubEdit = false;
+      sessionStorage.setItem("marmina_owner_view", "room");
+      renderCurrentRoleView();
+    };
+    const _del5 = deleteSavedRoom;
+    deleteSavedRoom = function (i) { _del5(i); if (hubPage === "rooms") renderHubRooms(); };
+
+    // ---- قائمة الثلاث شرط (التعديل مخفي إلا من هنا) ----
+    ownerMenuItems = function () {
+      const item = (icon, label, fn) => `<button type="button" onclick="${fn}; closeOwnerMenu()" class="w-full text-right px-3 py-2.5 rounded-xl hover:bg-white/10 text-sm font-bold flex items-center gap-2"><i class="fa-solid ${icon} w-5 text-amber-300"></i> ${label}</button>`;
+      const common = [
+        item("fa-house", "الصفحة الرئيسية", "setHubPage('home')"),
+        item("fa-pen", "تعديل الصفحة الرئيسية", "toggleHubEdit()"),
+        item("fa-box-archive", "الغرف السابقة", "setHubPage('rooms')"),
+        item("fa-plus", "بداية غرفة جديدة", "startNewRoomFromHub()")
+      ];
+      if (ownerInHub()) return common.join("");
+      return common.concat([
+        item("fa-palette", "هوية الغرفة (الاسم والشعار والخلفية)", "openAdminModal('branding')"),
+        item("fa-circle-question", "الأسئلة", "openAdminModal('questions')"),
+        item("fa-clock", "الوقت والتشغيل الآلي", "openAdminModal('timing')"),
+        item("fa-users", "الفرق والنقاط والنسخ الاحتياطي", "openAdminModal('teams')"),
+        item("fa-copy", "نسخ كود الغرفة", "copyRoomCode()"),
+        item("fa-link", "نسخ رابط اللاعبين", "copyPlayerInviteLink()")
+      ]).join("");
+    };
+
+    // ---- شاشة اللاعبين: نفس محتوى الرئيسية لحظياً ----
+    function renderPlayerHome() {
+      const lv = document.getElementById("leaderView");
+      if (!lv) return;
+      let el = document.getElementById("playerHomeBlocks");
+      if (!el) {
+        lv.insertAdjacentHTML("afterbegin", '<div id="playerHomeBlocks" class="glass-card rounded-3xl p-5 mb-4 space-y-4"></div>');
+        el = document.getElementById("playerHomeBlocks");
+      }
+      const html = hubBlocksHtml();
+      const show = !isHostUrlRequested() && !document.getElementById("leaderJoinBox").classList.contains("hidden") && html.trim();
+      el.innerHTML = html;
+      el.classList.toggle("hidden", !show);
+    }
+    const _role5 = renderCurrentRoleView;
+    renderCurrentRoleView = function () { _role5(); renderPlayerHome(); };
+    const _in5 = handleIncomingMessage;
+    handleIncomingMessage = function (t, m) {
+      _in5(t, m);
+      if (m && m.type === "HUB_SYNC") { renderPlayerHome(); applyBrandingToDom(); }
+    };
+
+    // ---- نشر لحظي ومتكرر ----
+    publishHub = function () {
+      if (!mqttClient || !mqttClient.connected || !isHostAuthenticated()) return;
+      mqttClient.publish("marmina/frafra/hub", JSON.stringify({ type: "HUB_SYNC", hub }), { retain: true, qos: 1 });
+    };
+    persistHub = function () {
+      try { localStorage.setItem(HUB_KEY, JSON.stringify(hub)); }
+      catch (_) { showToast("تنبيه: مساحة التخزين ممتلئة، قلل حجم الصور"); }
+      renderCurrentRoleView();
+      applyBrandingToDom();
+      publishHub();
+    };
+    setInterval(() => {
+      if (!isHostAuthenticated()) return;
+      if (ownerInHub()) publishHub(); else publishSync();
+    }, 8000);
+
+    // إعادة التشغيل بعد التعديلات
+    applyBrandingToDom();
+    renderCurrentRoleView();
     // Boot
     applyBrandingToDom();
     renderCurrentRoleView();
