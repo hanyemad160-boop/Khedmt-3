@@ -2376,6 +2376,202 @@
       persistState(true);
       showToast("تمت الاستعادة");
           }
+        // ===== الخطوة 1: الصفحة الرئيسية للـ Owner =====
+    const HUB_KEY = "marmina_hub_v1";
+    function loadHub() {
+      try { const h = JSON.parse(localStorage.getItem(HUB_KEY)); if (h) return h; } catch (_) {}
+      return { churchName: "كنيسة الشهيد العظيم مارمينا بالفرافرة", logoImg: "", bgImg: DEFAULT_CHURCH_BG_URL, bgPortraitImg: "" };
+    }
+    let hub = loadHub();
+
+    function ownerInHub() {
+      return isHostUrlRequested() && isHostAuthenticated() && sessionStorage.getItem("marmina_owner_view") !== "room";
+    }
+
+    function brandCfg() {
+      if (isHostUrlRequested() && (!isHostAuthenticated() || ownerInHub())) {
+        return { ...state.config, churchName: hub.churchName, quizTitle: "المسابقات الكنسية التفاعلية", logoImg: hub.logoImg, bgImg: hub.bgImg, bgPortraitImg: hub.bgPortraitImg };
+      }
+      return state.config;
+    }
+
+    function applyBrandingToDom() {
+      const cfg = brandCfg();
+      document.body.className = cfg.theme || "theme-purple";
+      document.documentElement.style.setProperty("--accent-gold", cfg.accentGold || "#f59e0b");
+      document.documentElement.style.setProperty("--accent-main", cfg.accentMain || "#8b5cf6");
+      document.documentElement.style.setProperty("--font-scale", cfg.fontScale || 1);
+      document.documentElement.style.setProperty("--bg-overlay-opacity", cfg.overlayOpacity ?? 0.78);
+
+      const isPortrait = window.matchMedia("(orientation: portrait)").matches;
+      const activeBg = (isPortrait && cfg.bgPortraitImg) ? cfg.bgPortraitImg : (cfg.bgImg || DEFAULT_CHURCH_BG_URL);
+      document.getElementById("churchBgLayer").style.backgroundImage = `url("${activeBg}")`;
+      document.getElementById("headerSaintImg").src = cfg.saintImg || DEFAULT_ST_MINA_SVG;
+      document.getElementById("leaderSaintImg").src = cfg.saintImg || DEFAULT_ST_MINA_SVG;
+      document.getElementById("headerChurchName").textContent = cfg.churchName;
+      document.getElementById("headerQuizTitle").textContent = cfg.quizTitle;
+      document.getElementById("leaderVerseText").textContent = cfg.verse;
+
+      const logoEl = document.getElementById("headerLogoImg");
+      if (cfg.logoImg) { logoEl.src = cfg.logoImg; logoEl.classList.remove("hidden"); }
+      else { logoEl.classList.add("hidden"); }
+    }
+
+    function ensureHubView() {
+      let el = document.getElementById("hubView");
+      if (el) return el;
+      document.querySelector("main").insertAdjacentHTML("beforeend", `
+        <section id="hubView" class="hidden space-y-6">
+          <div class="glass-card rounded-3xl p-6 md:p-8 text-center">
+            <img id="hubLogoPreview" src="" alt="" class="hidden w-24 h-24 object-contain mx-auto mb-3 rounded-2xl bg-white/10 p-2" />
+            <h1 id="hubChurchTitle" class="text-3xl md:text-4xl font-black text-amber-300"></h1>
+            <p class="text-sm text-slate-300 mt-1">الصفحة الرئيسية</p>
+            <div class="flex flex-wrap justify-center gap-3 mt-5">
+              <button onclick="startNewRoomFromHub()" class="px-6 py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-base">
+                <i class="fa-solid fa-plus ml-1"></i> بداية غرفة جديدة
+              </button>
+            </div>
+          </div>
+
+          <div class="glass-card rounded-3xl p-5 md:p-6 space-y-4">
+            <h3 class="text-base font-extrabold text-amber-300"><i class="fa-solid fa-palette ml-1"></i> هوية الصفحة الرئيسية</h3>
+            <div>
+              <label class="block text-xs font-bold mb-1">اسم الكنيسة / المؤتمر</label>
+              <input id="hubNameInput" type="text" class="w-full px-3 py-2.5 rounded-xl bg-slate-900 border border-white/15 text-sm font-bold" />
+            </div>
+            <div class="grid md:grid-cols-3 gap-3">
+              <div class="p-3 rounded-2xl bg-slate-900/70 border border-white/10 space-y-2">
+                <div class="text-xs font-bold text-amber-300">اللوجو</div>
+                <label class="block px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-center cursor-pointer">
+                  رفع لوجو <input type="file" accept="image/*" onchange="hubUpload(event, 'logo')" class="hidden" />
+                </label>
+                <button type="button" onclick="hubReset('logo')" class="w-full py-1.5 rounded-xl bg-white/5 text-xs">إزالة اللوجو</button>
+              </div>
+              <div class="p-3 rounded-2xl bg-slate-900/70 border border-white/10 space-y-2">
+                <div class="text-xs font-bold text-amber-300">الخلفية بالعرض (وعامة)</div>
+                <label class="block px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-center cursor-pointer">
+                  رفع خلفية بالعرض <input type="file" accept="image/*" onchange="hubUpload(event, 'bg')" class="hidden" />
+                </label>
+                <button type="button" onclick="hubReset('bg')" class="w-full py-1.5 rounded-xl bg-white/5 text-xs">استعادة الافتراضية</button>
+              </div>
+              <div class="p-3 rounded-2xl bg-slate-900/70 border border-white/10 space-y-2">
+                <div class="text-xs font-bold text-amber-300">الخلفية بالطول</div>
+                <label class="block px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-center cursor-pointer">
+                  رفع خلفية بالطول <input type="file" accept="image/*" onchange="hubUpload(event, 'bgPortrait')" class="hidden" />
+                </label>
+                <button type="button" onclick="hubReset('bgPortrait')" class="w-full py-1.5 rounded-xl bg-white/5 text-xs">إزالة صورة الطول</button>
+              </div>
+            </div>
+            <button type="button" onclick="saveHubName()" class="w-full py-3 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-sm">
+              <i class="fa-solid fa-check ml-1"></i> حفظ اسم الكنيسة / المؤتمر
+            </button>
+          </div>
+        </section>
+      `);
+      return document.getElementById("hubView");
+    }
+
+    function renderHubView() {
+      document.getElementById("hubChurchTitle").textContent = hub.churchName;
+      const logo = document.getElementById("hubLogoPreview");
+      if (hub.logoImg) { logo.src = hub.logoImg; logo.classList.remove("hidden"); }
+      else { logo.classList.add("hidden"); }
+      const inp = document.getElementById("hubNameInput");
+      if (document.activeElement !== inp) inp.value = hub.churchName;
+    }
+
+    function persistHub() {
+      try { localStorage.setItem(HUB_KEY, JSON.stringify(hub)); }
+      catch (_) { showToast("تنبيه: مساحة التخزين ممتلئة، قلل حجم الصور"); }
+      renderCurrentRoleView();
+      applyBrandingToDom();
+    }
+
+    function saveHubName() {
+      hub.churchName = (document.getElementById("hubNameInput").value || "").trim() || "كنيسة الشهيد العظيم مارمينا بالفرافرة";
+      persistHub();
+      showToast("تم حفظ الاسم");
+    }
+
+    async function hubUpload(event, kind) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      try {
+        const maxW = kind === "bg" ? 1280 : (kind === "bgPortrait" ? 800 : 400);
+        const img = await compressImageFile(file, maxW, 0.72);
+        if (kind === "logo") hub.logoImg = img;
+        if (kind === "bg") hub.bgImg = img;
+        if (kind === "bgPortrait") hub.bgPortraitImg = img;
+        persistHub();
+        showToast("تم تحديث الصورة");
+      } catch (_) { showToast("تعذر رفع الصورة"); }
+      event.target.value = "";
+    }
+
+    function hubReset(kind) {
+      if (kind === "logo") hub.logoImg = "";
+      if (kind === "bg") hub.bgImg = DEFAULT_CHURCH_BG_URL;
+      if (kind === "bgPortrait") hub.bgPortraitImg = "";
+      persistHub();
+      showToast("تم");
+    }
+
+    function startNewRoomFromHub() {
+      createNewRoomSession();
+      Object.assign(state.config, { churchName: hub.churchName, logoImg: hub.logoImg, bgImg: hub.bgImg, bgPortraitImg: hub.bgPortraitImg });
+      sessionStorage.setItem("marmina_owner_view", "room");
+      persistState(true);
+    }
+
+    function returnToHub() {
+      sessionStorage.setItem("marmina_owner_view", "hub");
+      renderCurrentRoleView();
+      applyBrandingToDom();
+    }
+
+    function verifyHostPin() {
+      const val = (document.getElementById("hostPinInput").value || "").trim();
+      if (val === HOST_SECRET_PIN) {
+        sessionStorage.setItem("marmina_host_auth", "1");
+        sessionStorage.setItem("marmina_owner_view", "hub");
+        document.getElementById("hostPinError").classList.add("hidden");
+        showToast("تم التحقق بنجاح - مرحباً بـ Owner");
+        renderCurrentRoleView();
+        applyBrandingToDom();
+      } else {
+        document.getElementById("hostPinError").classList.remove("hidden");
+        playTone(["A3", "G3"]);
+      }
+    }
+
+    function renderCurrentRoleView() {
+      const wantsHost = isHostUrlRequested();
+      const pinView = document.getElementById("hostPinView");
+      const leaderView = document.getElementById("leaderView");
+      const hostView = document.getElementById("hostView");
+      const hubView = ensureHubView();
+
+      [pinView, leaderView, hostView, hubView].forEach(v => v.classList.add("hidden"));
+
+      if (wantsHost) {
+        if (isHostAuthenticated()) {
+          if (ownerInHub()) { hubView.classList.remove("hidden"); renderHubView(); }
+          else { hostView.classList.remove("hidden"); renderHostView(); }
+        } else {
+          pinView.classList.remove("hidden");
+        }
+      } else {
+        leaderView.classList.remove("hidden");
+        renderLeaderView();
+      }
+    }
+
+    (function () {
+      const b = document.querySelector('button[onclick="createNewRoomSession()"]');
+      if (b && !document.getElementById("backToHubBtn")) {
+        b.insertAdjacentHTML("beforebegin", '<button id="backToHubBtn" onclick="returnToHub()" class="px-3.5 py-2 rounded-xl bg-amber-500/25 hover:bg-amber-500/35 text-amber-100 border border-amber-400/30 text-xs font-bold"><i class="fa-solid fa-house ml-1"></i> الصفحة الرئيسية</button>');
+      }
+    })();
     // Boot
     applyBrandingToDom();
     renderCurrentRoleView();
