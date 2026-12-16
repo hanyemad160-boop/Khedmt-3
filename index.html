@@ -3372,6 +3372,60 @@
       if (!pin || !id) return;
       publishToHost({ type: "BEAT", roomPin: pin, id, deviceId: DEVICE_ID, tabId: TAB_ID });
     }, 5000);
+        // ===== الخطوة 9: خلط أماكن الإجابة الصحيحة + رسالة الإجابة الخاطئة =====
+    let _posBag = [], _lastPos = -1;
+
+    function nextTargetPos(n) {
+      if (!_posBag.length) {
+        _posBag = [...Array(n).keys()];
+        for (let i = _posBag.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [_posBag[i], _posBag[j]] = [_posBag[j], _posBag[i]];
+        }
+      }
+      let k = _posBag.findIndex(p => p !== _lastPos && p < n);
+      if (k < 0) k = _posBag.findIndex(p => p < n);
+      if (k < 0) { _posBag = []; return Math.floor(Math.random() * n); }
+      return _posBag.splice(k, 1)[0];
+    }
+
+    function shuffleQuestionOptions(q) {
+      if (!q || q.type === "tf" || !Array.isArray(q.options) || q.options.length < 2) return;
+      const n = q.options.length;
+      const correctText = q.options[q.correct];
+      if (correctText === undefined) return;
+      const rest = q.options.filter((_, i) => i !== Number(q.correct));
+      for (let i = rest.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [rest[i], rest[j]] = [rest[j], rest[i]];
+      }
+      const target = nextTargetPos(n);
+      rest.splice(target, 0, correctText);
+      q.options = rest;
+      q.correct = target;
+      _lastPos = target;
+    }
+
+    // الخلط يتم مرة واحدة عند بدء كل سؤال (والـ correct يتحدث معه)
+    const _lq9 = launchQuestion;
+    launchQuestion = function (index) {
+      shuffleQuestionOptions(state.questions[index]);
+      _lq9(index);
+    };
+
+    // رسالة الإجابة الخاطئة بالأحمر وتحتها الإجابة الصحيحة
+    const _rlv9 = renderLeaderView;
+    renderLeaderView = function () {
+      _rlv9();
+      if (state.stage !== "reveal" || state.ended) return;
+      const q = state.questions[state.qIndex];
+      const me = state.teams.find(t => t.id === myTeamId);
+      const box = document.getElementById("leaderStageContent");
+      if (!q || !me || !box || me.lastAnswer === null || me.lastAnswer === undefined) return;
+      if (Number(me.lastAnswer) === Number(q.correct)) return;
+      box.insertAdjacentHTML("afterbegin",
+        '<div class="rounded-2xl bg-rose-600/25 border-2 border-rose-500 p-3 mb-4"><div class="text-2xl font-black text-rose-400"><i class="fa-solid fa-circle-xmark ml-1"></i> إجابتك خاطئة</div></div>');
+    };
     // Boot
     applyBrandingToDom();
     renderCurrentRoleView();
