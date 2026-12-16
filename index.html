@@ -3742,6 +3742,98 @@
         });
       });
     }
+        // ===== الخطوة 18: مزامنة بالأحداث + عدّاد محلي عند كل لاعب =====
+    let _sigPub = "", _tsPub = 0;
+    let _rt = "", _localEnd = 0, _shownAt = 0;
+
+    // الـ Owner: ينشر فقط عند تغيّر حقيقي (أو نبضة كل 2 ثانية أثناء السؤال)
+    publishSync = function () {
+      if (!mqttClient || !mqttClient.connected) return;
+      const cfg = { ...state.config };
+      IMG_KEYS.forEach(k => delete cfg[k]);
+      const cq = state.questions[state.qIndex];
+      const sig = JSON.stringify([
+        state.roomPin, state.stage, state.qIndex, state.roundToken, state.paused, state.ended, state.questions.length,
+        cq ? [cq.id, cq.text, cq.options, cq.time, cq.type, cq.verse, cq.image ? 1 : 0] : 0,
+        state.teams.map(t => [t.id, t.name, t.avatar, t.score, t.lastAnswer, t.lastPoints]), cfg
+      ]);
+      const beat = state.stage === "question" ? 2000 : 10000;
+      if (sig === _sigPub && Date.now() - _tsPub < beat) { publishCfg(false); return; }
+      _sigPub = sig; _tsPub = Date.now();
+      const hideCorrect = state.stage === "lobby" || state.stage === "question";
+      const slim = {
+        ...state,
+        config: cfg,
+        questions: state.questions.map((x, i) => i === state.qIndex
+          ? (hideCorrect ? { ...x, correct: -1 } : x)
+          : { id: x.id, type: x.type, text: "", options: [], correct: 0, time: x.time, image: "" })
+      };
+      mqttClient.publish(`marmina/frafra/${state.roomPin}/sync`,
+        JSON.stringify({ type: "STATE_SYNC", state: slim }), { retain: true, qos: 1 });
+      publishCfg(false);
+    };
+
+    // اللاعب: عدّاد محلي يبدأ من لحظة وصول السؤال
+    function syncLocalTimer() {
+      if (state.stage !== "question") { _rt = ""; _localEnd = 0; return; }
+      const now = performance.now();
+      const tok = state.roundToken || ("q_" + state.qIndex);
+      const owner = Number(state.timeLeft) || 0;
+      if (tok !== _rt) { _rt = tok; _shownAt = now; _localEnd = now + owner * 1000; }
+      else if (state.paused) { _localEnd = now + owner * 1000; }
+      else if (Math.abs((_localEnd - now) / 1000 - owner) > 2.5) { _localEnd = now + owner * 1000; }
+      const left = Math.max(0, Math.ceil((_localEnd - now) / 1000));
+      state.timeLeft = left;
+      const el = document.querySelector("#leaderStageContent span.text-lg.font-black");
+      if (el) el.textContent = left;
+    }
+
+    setInterval(() => {
+      if (isHostAuthenticated() || state.stage !== "question" || !_localEnd) return;
+      const now = performance.now();
+      if (state.paused) { _localEnd = now + (Number(state.timeLeft) || 0) * 1000; return; }
+      const left = Math.max(0, Math.ceil((_localEnd - now) / 1000));
+      state.timeLeft = left;
+      const el = document.querySelector("#leaderStageContent span.text-lg.font-black");
+      if (el) el.textContent = left;
+    }, 250);
+
+    // اللاعب يبعت الزمن الذي استغرقه على شاشته هو
+    submitLeaderAnswer = function (optIdx) {
+      const q = state.questions[state.qIndex];
+      if (!q || state.stage !== "question" || state.paused || state.ended) return;
+      const token = state.roundToken || `q_${state.qIndex}`;
+      if (mySubmittedRoundToken === token) return;
+      if (_localEnd && performance.now() > _localEnd + 400) return showToast("انتهى الوقت");
+      mySubmittedRoundToken = token;
+      playTone(["C5"]);
+      const elapsed = _rt === token ? Math.max(0.1, (performance.now() - _shownAt) / 1000) : undefined;
+      if (isHostAuthenticated()) {
+        handleIncomingMessage("", { type: "SUBMIT_ANSWER", teamId: myTeamId, optionIndex: optIdx, roundToken: token });
+      } else {
+        publishToHost({
+          type: "SUBMIT_ANSWER",
+          roomPin: sessionStorage.getItem("marmina_leader_room_pin") || state.roomPin,
+          teamId: myTeamId, optionIndex: optIdx, roundToken: token, elapsed
+        });
+      }
+      renderLeaderView();
+    };
+
+    // الـ Owner يحسب النقاط من زمن اللاعب، واللاعب يضبط عدّاده بعد كل رسالة
+    const _in18 = handleIncomingMessage;
+    handleIncomingMessage = function (t, m) {
+      if (m && m.type === "SUBMIT_ANSWER" && isHostAuthenticated() && typeof m.elapsed === "number") {
+        const q = state.questions[state.qIndex];
+        const el = Math.min(Math.max(m.elapsed, 0.1), (Number(q && q.time) || 20) + 1);
+        const prev = state.questionStartTime;
+        state.questionStartTime = Date.now() - el * 1000;
+        try { _in18(t, m); } finally { state.questionStartTime = prev; }
+        return;
+      }
+      _in18(t, m);
+      if (m && m.type === "STATE_SYNC" && !isHostAuthenticated()) syncLocalTimer();
+    };
   </script>
 </body>
 </html>
