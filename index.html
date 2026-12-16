@@ -3669,6 +3669,79 @@
       img.style.boxShadow = "none";
     };
     renderCurrentRoleView();
+        // ===== الخطوة 17: مزامنة خفيفة وسريعة + استعادة الحالة بعد الريفرش =====
+    const IMG_KEYS = ["saintImg", "bgImg", "bgPortraitImg", "logoImg"];
+    let _cfgSig = "", _cfgTs = 0;
+
+    function publishCfg(force) {
+      if (!mqttClient || !mqttClient.connected) return;
+      const c = state.config || {};
+      const sig = IMG_KEYS.map(k => (c[k] || "").length).join("|");
+      if (!force && sig === _cfgSig && Date.now() - _cfgTs < 8000) return;
+      _cfgSig = sig; _cfgTs = Date.now();
+      mqttClient.publish(`marmina/frafra/${state.roomPin}/cfg`,
+        JSON.stringify({ type: "CFG_SYNC", pin: String(state.roomPin), config: c }), { retain: true, qos: 1 });
+    }
+
+    publishSync = function () {
+      if (!mqttClient || !mqttClient.connected) return;
+      const cfg = { ...state.config };
+      IMG_KEYS.forEach(k => delete cfg[k]);
+      const slim = {
+        ...state,
+        config: cfg,
+        questions: state.questions.map((q, i) => (i === state.qIndex || !q.image) ? q : { ...q, image: "" })
+      };
+      mqttClient.publish(`marmina/frafra/${state.roomPin}/sync`,
+        JSON.stringify({ type: "STATE_SYNC", state: slim }), { retain: true, qos: 1 });
+      publishCfg(false);
+    };
+
+    // أثناء السؤال: لا نحفظ لقطة الأرشيف كل ثانية (بتبطّأ الجهاز)
+    const _snap17 = saveRoomSnapshotToArchive;
+    saveRoomSnapshotToArchive = function () {
+      if (state.stage === "question" && !state.ended) return;
+      _snap17();
+    };
+
+    const _in17 = handleIncomingMessage;
+    handleIncomingMessage = function (t, m) {
+      if (m && m.type === "CFG_SYNC") {
+        if (!isHostAuthenticated()) {
+          const jp = sessionStorage.getItem("marmina_leader_room_pin");
+          if (jp && String(m.pin) === String(jp)) {
+            state.config = { ...state.config, ...m.config };
+            applyBrandingToDom();
+            renderLeaderView();
+          }
+        }
+        return;
+      }
+      _in17(t, m);
+      // بعد الريفرش: لو فريقي جاوب بالفعل، لا تعرض الأزرار مرة أخرى
+      if (m && m.type === "STATE_SYNC" && !isHostAuthenticated() && state.stage === "question") {
+        const me = state.teams.find(x => x.id === myTeamId);
+        if (me && me.lastAnswer !== null && me.lastAnswer !== undefined) {
+          mySubmittedRoundToken = state.roundToken || `q_${state.qIndex}`;
+          renderLeaderView();
+        }
+      }
+    };
+
+    // اللاعب: يسجّل دخوله تلقائياً بعد كل اتصال أو ريفرش
+    if (mqttClient) {
+      mqttClient.on("connect", () => {
+        if (isHostAuthenticated()) return;
+        const pin = sessionStorage.getItem("marmina_leader_room_pin");
+        const name = sessionStorage.getItem("marmina_team_name");
+        const id = sessionStorage.getItem("marmina_team_id");
+        if (!pin || !name || !id) return;
+        publishToHost({
+          type: "INSTANT_JOIN", roomPin: pin, id, deviceId: DEVICE_ID, tabId: TAB_ID,
+          name, avatar: sessionStorage.getItem("marmina_team_avatar") || "✝️"
+        });
+      });
+    }
   </script>
 </body>
 </html>
