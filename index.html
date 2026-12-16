@@ -3515,6 +3515,13 @@
     };
 
     applyHubUi();
+        // ===== الخطوة 12: إعادة نشر الصفحة الرئيسية بعد كل تعديل =====
+    const _persistHub12 = persistHub;
+    persistHub = function () {
+      _persistHub12();
+      setTimeout(publishHub, 2000);
+      setTimeout(publishHub, 5000);
+    };
   </script>
 </body>
 </html>
