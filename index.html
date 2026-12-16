@@ -3522,6 +3522,107 @@
       setTimeout(publishHub, 2000);
       setTimeout(publishHub, 5000);
     };
+        // ===== الخطوة 13: مزامنة الغرف المحفوظة بين أجهزة الـ Owner =====
+    const ARCH_H = (() => {
+      let h = 5381; const s = "marmina-archive|" + HOST_SECRET_PIN;
+      for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+      return h.toString(36);
+    })();
+    const archTopic = pin => `marmina/frafra/arch/${ARCH_H}/${pin}`;
+    const archSeen = {};
+    let _archTimer = null;
+
+    function packRoom(r) {
+      const c = JSON.parse(JSON.stringify(r));
+      const ok = () => JSON.stringify(c).length < 900000;
+      if (ok()) return c;
+      (c.questions || []).forEach(q => { q.image = ""; });
+      if (ok()) return c;
+      if (c.config) { c.config.bgImg = ""; c.config.bgPortraitImg = ""; }
+      if (ok()) return c;
+      if (c.config) { c.config.saintImg = ""; c.config.logoImg = ""; }
+      return ok() ? c : null;
+    }
+
+    function archivePush(r, touch) {
+      if (!mqttClient || !mqttClient.connected || !isHostAuthenticated()) return;
+      if (touch || !r.savedTs) r.savedTs = Date.now();
+      const packed = packRoom(r);
+      if (!packed) return showToast("تعذر مزامنة غرفة " + r.roomPin + " لكبر حجمها");
+      try { localStorage.setItem(SAVED_ROOMS_KEY, JSON.stringify(savedRooms)); } catch (_) {}
+      archSeen[r.roomPin] = r.savedTs;
+      mqttClient.publish(archTopic(r.roomPin), JSON.stringify({ type: "ARCHIVE", pin: String(r.roomPin), ts: r.savedTs, room: packed }), { retain: true, qos: 1 });
+    }
+
+    function archiveDelete(pin) {
+      if (!mqttClient || !mqttClient.connected || !isHostAuthenticated()) return;
+      const ts = Date.now();
+      archSeen[pin] = ts;
+      mqttClient.publish(archTopic(pin), JSON.stringify({ type: "ARCHIVE", pin: String(pin), ts, deleted: true }), { retain: true, qos: 1 });
+    }
+
+    function archiveReceive(m) {
+      if (!m.pin || !m.ts) return;
+      if ((archSeen[m.pin] || 0) >= m.ts) return;
+      archSeen[m.pin] = m.ts;
+      const i = savedRooms.findIndex(r => String(r.roomPin) === String(m.pin));
+      if (i >= 0 && (savedRooms[i].savedTs || 0) >= m.ts) return;
+      if (m.deleted) { if (i >= 0) savedRooms.splice(i, 1); }
+      else if (m.room) {
+        m.room.savedTs = m.ts;
+        if (i >= 0) savedRooms[i] = m.room; else savedRooms.unshift(m.room);
+      }
+      try { localStorage.setItem(SAVED_ROOMS_KEY, JSON.stringify(savedRooms)); } catch (_) {}
+      if (hubPage === "rooms" && ownerInHub()) renderHubRooms();
+    }
+
+    function archiveSub() {
+      if (!mqttClient || !mqttClient.connected || !isHostAuthenticated()) return;
+      mqttClient.subscribe(`marmina/frafra/arch/${ARCH_H}/#`);
+      setTimeout(archivePushAll, 4000);
+    }
+
+    // رفع الغرف المحلية التي ليست موجودة أو أحدث من النسخة على الوسيط
+    function archivePushAll() {
+      savedRooms
+        .filter(r => (r.questions && r.questions.length) || (r.teams && r.teams.length))
+        .forEach((r, i) => setTimeout(() => {
+          const seen = archSeen[r.roomPin];
+          if (seen === undefined || (r.savedTs && r.savedTs > seen)) archivePush(r, false);
+        }, i * 500));
+    }
+
+    const _snap13 = saveRoomSnapshotToArchive;
+    saveRoomSnapshotToArchive = function () {
+      _snap13();
+      if (!isHostAuthenticated() || _archTimer) return;
+      _archTimer = setTimeout(() => {
+        _archTimer = null;
+        const r = savedRooms.find(x => String(x.roomPin) === String(state.roomPin));
+        if (r && ((r.questions && r.questions.length) || (r.teams && r.teams.length))) archivePush(r, true);
+      }, 6000);
+    };
+
+    const _del13 = deleteSavedRoom;
+    deleteSavedRoom = function (i) {
+      const r = savedRooms[i];
+      _del13(i);
+      if (r) archiveDelete(r.roomPin);
+    };
+
+    const _in13 = handleIncomingMessage;
+    handleIncomingMessage = function (t, m) {
+      if (m && m.type === "ARCHIVE") { if (isHostAuthenticated()) archiveReceive(m); return; }
+      _in13(t, m);
+    };
+
+    const _verify13 = verifyHostPin;
+    verifyHostPin = function () { _verify13(); archiveSub(); };
+
+    if (mqttClient) {
+      mqttClient.on("connect", archiveSub);
+      archiveSub();
+      }
   </script>
 </body>
 </html>
