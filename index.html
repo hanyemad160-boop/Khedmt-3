@@ -3623,6 +3623,38 @@
       mqttClient.on("connect", archiveSub);
       archiveSub();
       }
+        // ===== الخطوة 14: الغرفة الجديدة ترث هوية الصفحة الرئيسية =====
+    function hubIdentityForRoom() {
+      return {
+        churchName: hub.churchName,
+        logoImg: hub.logoImg || "",
+        bgImg: hub.bgImg || DEFAULT_CHURCH_BG_URL,
+        bgPortraitImg: hub.bgPortraitImg || "",
+        overlayOpacity: hub.overlayOpacity ?? 0.78
+      };
+    }
+
+    startNewRoomFromHub = function () {
+      createNewRoomSession();
+      state.config = { ...createInitialState().config, ...hubIdentityForRoom() };
+      hubEdit = false;
+      sessionStorage.setItem("marmina_owner_view", "room");
+      persistState(true);
+    };
+
+    // زر داخل «هوية الغرفة» لاسترجاع هوية الرئيسية في أي وقت
+    function roomIdentityFromHub() {
+      Object.assign(state.config, hubIdentityForRoom());
+      populateAdminInputs();
+      persistState(true);
+      showToast("تم استرجاع هوية الصفحة الرئيسية لهذه الغرفة");
+    }
+    (function () {
+      const b = document.querySelector('button[onclick="saveBrandingSettings()"]');
+      if (b && !document.getElementById("roomFromHubBtn")) {
+        b.insertAdjacentHTML("beforebegin", '<button id="roomFromHubBtn" type="button" onclick="roomIdentityFromHub()" class="w-full py-2.5 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/15 font-bold text-xs">استرجاع هوية الصفحة الرئيسية لهذه الغرفة</button>');
+      }
+    })();
   </script>
 </body>
 </html>
