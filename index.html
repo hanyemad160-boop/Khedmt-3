@@ -3655,6 +3655,20 @@
         b.insertAdjacentHTML("beforebegin", '<button id="roomFromHubBtn" type="button" onclick="roomIdentityFromHub()" class="w-full py-2.5 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/15 font-bold text-xs">استرجاع هوية الصفحة الرئيسية لهذه الغرفة</button>');
       }
     })();
+        // ===== الخطوة 15: صورة اللوبي تعرض لوجو الغرفة =====
+    const _stage15 = renderHostMainStage;
+    renderHostMainStage = function (sortedTeams) {
+      _stage15(sortedTeams);
+      if (state.stage !== "lobby" || !state.config.logoImg) return;
+      const img = document.querySelector("#hostMainStage img");
+      if (!img) return;
+      img.src = state.config.logoImg;
+      img.className = "w-40 h-40 md:w-56 md:h-56 rounded-full object-contain mx-auto mb-4";
+      img.style.background = "transparent";
+      img.style.border = "0";
+      img.style.boxShadow = "none";
+    };
+    renderCurrentRoleView();
   </script>
 </body>
 </html>
