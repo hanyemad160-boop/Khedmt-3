@@ -3834,6 +3834,58 @@
       _in18(t, m);
       if (m && m.type === "STATE_SYNC" && !isHostAuthenticated()) syncLocalTimer();
     };
+        // ===== الخطوة 19: الشاشة تروح لوحدها للسؤال + مسافات أصغر =====
+    (function () {
+      const st = document.createElement("style");
+      st.textContent = `@media (max-width:640px){
+        #leaderStageContent{padding:14px!important}
+        #leaderStageContent h2{font-size:1.05rem!important;margin-bottom:10px!important;line-height:1.6!important}
+        #leaderStageContent img{max-height:110px!important;margin-bottom:8px!important}
+        #leaderStageContent .grid{gap:8px!important}
+        #leaderStageContent .opt-btn{padding:12px 10px!important;font-size:1rem!important}
+        #hostMainStage{padding:14px!important}
+        #hostMainStage h2{font-size:1.4rem!important}
+        #hostMainStage img{max-height:130px!important}
+        #hostMainStage .grid{gap:10px!important}
+      }`;
+      document.head.appendChild(st);
+    })();
+
+    function scrollToStage(id) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const h = document.querySelector("header");
+      el.style.scrollMarginTop = ((h ? h.offsetHeight : 0) + 8) + "px";
+      requestAnimationFrame(() => el.scrollIntoView({ block: "start", behavior: "auto" }));
+    }
+
+    let _lkey = null, _hkey = null;
+
+    // اللاعب
+    const _rlv19 = renderLeaderView;
+    renderLeaderView = function () {
+      _rlv19();
+      const gb = document.getElementById("leaderGameBox");
+      if (!gb || gb.classList.contains("hidden")) { _lkey = null; return; }
+      const key = state.stage + "|" + (state.roundToken || state.qIndex);
+      if (key === _lkey) return;
+      const prev = _lkey;
+      _lkey = key;
+      if (prev === null && state.stage !== "question") return;
+      if (["question", "reveal", "leaderboard", "podium"].includes(state.stage)) scrollToStage("leaderStageContent");
+    };
+
+    // الـ Owner
+    const _rhs19 = renderHostMainStage;
+    renderHostMainStage = function (s) {
+      _rhs19(s);
+      const key = state.stage + "|" + (state.roundToken || state.qIndex);
+      if (key === _hkey) return;
+      const prev = _hkey;
+      _hkey = key;
+      if (prev === null && state.stage !== "question") return;
+      if (["question", "reveal"].includes(state.stage)) scrollToStage("hostMainStage");
+    };
   </script>
 </body>
 </html>
